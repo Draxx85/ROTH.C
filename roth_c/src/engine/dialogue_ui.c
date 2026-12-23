@@ -580,6 +580,13 @@ int32_t hit_test_dialogue_ui_action(int32_t p1, int32_t p2, uint32_t p3)
         if (G32(VA_g_ui_panel_anchor_x) + 0x120 < G32(VA_g_mouse_x)) return 0x26;
     }
     if (G32(VA_g_inspect_popup_active) == 0) {                     /* still not active -> slot-table scan */
+#ifdef ROTH_STANDALONE
+        /* 3.983: with an item in hand, the 20x20 spot on the panel uses it */
+        if (G32(VA_g_current_cursor_entry) != 0 &&
+            (uint32_t)(esi - (G32(VA_g_ui_panel_anchor_x) + 0x22)) < 0x14 &&
+            (uint32_t)(ecx - (G32(VA_g_ui_panel_anchor_y) + 0xe)) < 0x14)
+            return 0x2d;
+#endif
         uint32_t ep = GADDR(VA_g_inventory_tab_context_map + 0x5);            /* entry-pointer list */
         uint32_t entry = RD(ep);
         ep += 4;
@@ -1678,7 +1685,18 @@ uint32_t dispatch_dialogue_ui_action(uint32_t action, uint32_t p2, uint32_t p3, 
     if (action == 0x2a) goto use_primary;
     if (action == 0x2b) goto use_secondary;
     if (action == 0x2c) { G32(VA_g_inventory_options_request) = 1; goto done; }
+#ifdef ROTH_STANDALONE
+    if (action == 0x2d) goto use_held;
+#endif
     goto done;                                                 /* action >= 0x2d */
+
+#ifdef ROTH_STANDALONE
+use_held:                                                      /* 3.983: the item always leaves the hand */
+    use_item_on_self();
+    G32(VA_g_current_cursor_entry) = 0;
+    if (G32(VA_g_ui_panel_anchor_y + 0x4) == 0) refresh_inventory_panel();
+    goto done;
+#endif
 
 use_primary: {
     /* 0x1b6e8: held-item primary use / hover-label */
@@ -1742,16 +1760,27 @@ inventory_slot: {
     cell      = (int32_t)(action - 0x1c);
     entry_idx = G32(VA_g_cursor_scroll_offsets + tab * 4) + cell;
     uint32_t entry_ptr = (uint32_t)GADDR(VA_g_cursor_entry_table) + (uint32_t)(entry_idx * 0xc);
+#ifdef ROTH_STANDALONE
+    /* 3.983, as its README describes: left (the secondary flag, as g_mouse_button_swap starts on) uses and combines,
+     * right (the primary flag) puts back and swaps */
+    int use_click = G8(VA_g_cursor_secondary_action_flag) != 0 || G32(VA_g_inventory_synthetic_primary) != 0;
+    if (entry_ptr == (uint32_t)G32(VA_g_current_cursor_entry)) {
+        if (G8(VA_g_cursor_primary_action_flag) != 0) { G32(VA_g_current_cursor_entry) = 0; goto done; }
+        if (use_click) goto use_held;
+    }
+#else
+    int use_click = G8(VA_g_cursor_primary_action_flag) != 0 || G32(VA_g_inventory_synthetic_primary) != 0;
     if (entry_ptr == (uint32_t)G32(VA_g_current_cursor_entry)) {
         if (G8(VA_g_cursor_secondary_action_flag) != 0) { G32(VA_g_current_cursor_entry) = 0; goto done; }        /* secondary on held -> deselect */
-        if (G8(VA_g_cursor_primary_action_flag) == 0 && G32(VA_g_inventory_synthetic_primary) == 0) goto slot_886;
+        if (!use_click) goto slot_886;
         dlg_call4(0x1b141, (uint32_t)entry_idx, 0, 0, 0);             /* use_item_on_self */
         goto done;
     }
 slot_886:
+#endif
     if (G32(VA_g_current_cursor_entry) == 0) goto slot_pickup;
     if ((uint32_t)entry_idx >= (uint32_t)G32(VA_g_cursor_entry_count)) goto done;
-    if (G8(VA_g_cursor_primary_action_flag) != 0 || G32(VA_g_inventory_synthetic_primary) != 0) {
+    if (use_click) {
         dlg_call4(0x1b26d, (uint32_t)entry_idx, 0, 0, 0);            /* combine_held_item_with_target */
         goto done;
     }

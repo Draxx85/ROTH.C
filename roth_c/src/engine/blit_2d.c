@@ -1182,6 +1182,9 @@ void draw_current_mouse_cursor_sprite(void)
     if (G32(VA_g_current_cursor_entry) == 0) return;
     uint32_t e = (uint32_t)G32(VA_g_current_cursor_entry);
     e = *(uint32_t *)(uintptr_t)e;
+#ifdef ROTH_STANDALONE
+    if (e == 0) return;                                   /* 3.983: the item has no icon */
+#endif
     e = *(uint32_t *)(uintptr_t)e;                        /* the item record */
     int32_t w = (int16_t)*(uint16_t *)(uintptr_t)(e + 4);
     int32_t hh = ((int32_t)(int16_t)*(uint16_t *)(uintptr_t)(e + 6) + 1) >> 1;  /* sar */

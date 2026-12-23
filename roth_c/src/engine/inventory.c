@@ -276,11 +276,16 @@ void remove_inventory_item(uint32_t eax_in, uint32_t edx_in)
     G32(VA_g_inventory_count) = (int32_t)((uint32_t)G32(VA_g_inventory_count) - 1);     /* dec count */
 }
 
+#ifdef ROTH_STANDALONE                                       /* 3.983 */
+static int g_items_changed;                                  /* 0x821de: an item was added or removed */
+static int g_give_without_select;                            /* 0x821da: give_item leaves the selection alone */
+#endif
+
 /* remove_item (0x1d077): EAX = item id -> EAX -1 (found+removed) / 0. Removes one matching item: checks
  * the selected ([0x81044]) then equipped ([0x81038]) slots, then scans the carried array; on the first
  * match calls remove_inventory_item(slot, template) and returns -1. No match -> rebuild_weapon_inventory_list
  * (bridge) + return 0. */
-uint32_t remove_item(uint32_t eax_in)
+static uint32_t remove_item_body(uint32_t eax_in)
 {
     uint32_t ebx = eax_in;                                   /* item id (low 16 compared) */
     int32_t ecx = (int32_t)G32(VA_g_inventory_count);                     /* count */
@@ -317,6 +322,15 @@ uint32_t remove_item(uint32_t eax_in)
     }
     inv_bridge_void(REBUILD_WEAPON_LIST);
     return 0;
+}
+
+uint32_t remove_item(uint32_t eax_in)
+{
+    uint32_t r = remove_item_body(eax_in);
+#ifdef ROTH_STANDALONE
+    if (r != 0) g_items_changed = 1;
+#endif
+    return r;
 }
 
 /* consume_held_item (0x1d0fd): EAX = slot ptr -> EAX 1/0. Removes the slot (remove_inventory_item) +
@@ -410,6 +424,9 @@ L_8d:                                                        /* 0x1cf8d */
     }
     ebx = find_free_inventory_slot();                  /* 0x1cfaf */
     if (ebx == 0) return 0;                                   /* no free slot */
+#ifdef ROTH_STANDALONE
+    g_items_changed = 1;                                      /* new slots only, not a bumped stack */
+#endif
     *(uint16_t *)(uintptr_t)ebx = (uint16_t)edi;              /* slot id = di */
     *(uint16_t *)(uintptr_t)(ebx + 2) = (uint16_t)quantity;
 
@@ -430,6 +447,9 @@ L_c8:                                                        /* 0x1cfc8 shared t
             goto L_fd;                                        /* category 2 -> skip select */
         }
     }
+#ifdef ROTH_STANDALONE
+    if (g_give_without_select) goto L_fd;
+#endif
     G32(VA_g_selected_item_primary) = (int32_t)ebx;                              /* 0x1cff2: select */
     inv_bridge_void(UPDATE_SELECTED_ICON);
 
@@ -743,7 +763,13 @@ void use_item_on_self(void)
 
     if (packed != (uint32_t)-1) {                          /* not effect-only -> consume + give */
         consume_held_item(*(uint32_t *)(uintptr_t)((uint32_t)G32(VA_g_current_cursor_entry) + 4));
+#ifdef ROTH_STANDALONE
+        g_give_without_select = 1;                         /* 3.983: only the other result is selected */
+        give_item((uint32_t)(int32_t)(int16_t)(uint16_t)packed, 0);
+        g_give_without_select = 0;
+#else
         give_item((uint32_t)(int32_t)(int16_t)(uint16_t)packed, 0);   /* low16 = second */
+#endif
         uint32_t first = packed >> 0x10;
         if (first != 0)
             give_item((uint32_t)(int32_t)(int16_t)(uint16_t)first, 0); /* high16 = first */
@@ -1830,8 +1856,16 @@ L_post:                                                   /* 0x1ac1d */
                               *(uint32_t *)(uintptr_t)(hov + 8) * 4);
         uint32_t rec = (uint32_t)G32(VA_g_dbase100_base) + recoff;
         uint32_t arg = *(uint32_t *)(uintptr_t)(rec + 8) << 3;
+#ifdef ROTH_STANDALONE
+        g_items_changed = 0;
+#endif
         if (arg != 0)
             inv_call(0x196b9u, arg + 4, *(uint32_t *)(uintptr_t)(rec + 4) & 1, rec, hov);  /* eax=off, edx=flag, ebx=rec, ecx=hov */
+#ifdef ROTH_STANDALONE
+        /* 3.983: examining can run a script that gives or takes an item */
+        if (g_items_changed && G32(VA_g_ui_panel_anchor_y + 0x4) == 0 && G32(VA_g_inventory_panel_open) != 0)
+            refresh_inventory_panel();
+#endif
         G32(VA_g_inventory_inspect_request) = 0;
     }
     if (G32(VA_g_ui_panel_anchor_y + 0x4) != 0 || G32(VA_g_inventory_panel_open) == 0) {

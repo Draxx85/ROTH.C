@@ -931,7 +931,14 @@ uint32_t load_dbase300_resource_at_offset(uint32_t offset, uint32_t param_2,
         if (choice == 2) G32(VA_g_inspect_info_available + 0x14)++;
         if (choice != 1) break;
     }
-    if (handle == 0) goto done;                  /* open failed */
+    if (handle == 0) {                           /* open failed */
+#ifdef ROTH_STANDALONE
+        /* 3.983: no picture to show, but the item's script still runs */
+        uint32_t script = scan_tag4_chunk(record);
+        if (script != 0) eval_dialogue_record_condition_with_cleanup(script, 0, NULL, NULL);
+#endif
+        goto done;
+    }
 
     memset(gdvctx, 0, sizeof gdvctx);            /* zero_memory(local_d4, 0x78) */
     ensure_das_cache_heap_space(0x50000);                         /* 0x414d2 (need=EAX) */
@@ -1089,7 +1096,11 @@ uint32_t load_dbase300_resource_at_offset(uint32_t offset, uint32_t param_2,
                             if (G32(VA_g_choice_selected_index) == -1 ||
                                 (G32(VA_g_move_freeze_gate) != 0x6ffff && G32(VA_g_choice_interaction_mode) != 1)) {
                                 uint32_t r = try_interrupt_dialogue_voice(); /* 0x18a2a (ignores key) */
+#ifdef ROTH_STANDALONE
+                                (void)r;                               /* 3.983: Enter does not close the window */
+#else
                                 if (r == 0) exit_acc++;
+#endif
                             } else {
                                 choice_accept_selected();              /* 0x1fbba */
                             }
