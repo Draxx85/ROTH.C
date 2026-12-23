@@ -100,6 +100,7 @@ static int g_headless  = 0;    /* --headless / ROTH_HEADLESS=1: no window, shm p
 static int g_sdl_flag  = 0;    /* --sdl / --windowed / ROTH_SDL=1: explicit window (both-mode w/ --headless) */
 static int g_want_shm  = 0;    /* ROTH_SHM=1: publish /dev/shm/roth_fb even under a window */
 static int g_sdl_scale = 0;    /* --scale N / ROTH_SCALE: initial window scale (0 = auto-fit) */
+static int g_fullscreen = -1;  /* --fullscreen / --windowed; -1 = as saved in rothc.ini */
 /* task #103 plugin platform (safe mode / listing; finding 18). MODDABLE flavor only — the vanilla
  * flavor (-DROTH_VANILLA) links no plugin loader, so these options don't exist there (§12). */
 #ifndef ROTH_VANILLA
@@ -471,6 +472,9 @@ int main(int argc, char **argv)
 #ifdef ROTH_STANDALONE
         } else if (!strcmp(argv[i], "--sdl") || !strcmp(argv[i], "--windowed")) {
             g_sdl_flag = 1;                    /* accepted alias: the window is the M3 default */
+            if (argv[i][2] == 'w') g_fullscreen = 0;
+        } else if (!strcmp(argv[i], "--fullscreen")) {
+            g_fullscreen = 1;
         } else if (!strcmp(argv[i], "--headless")) {
             g_headless = 1;                    /* opt into the no-window shm path (rigs/CI) */
         } else if (!strcmp(argv[i], "--sf2") && i + 1 < argc) {
@@ -610,6 +614,7 @@ int main(int argc, char **argv)
     /* Present + input loop on the main thread (SDL3). Returns when the window closes or the game
      * thread exits (host_alive -> 0). On window close it sets g_shm->quit, which the game thread's
      * shm_tick honors with _exit(0). */
+    sdl_window_settings(g_game_dir, g_fullscreen);
     sdl_present_run(g_sdl_scale);
 
     if (g_shm)

@@ -93,12 +93,17 @@ Common switches:
 | ------------------- | ------------------------------------------------------------------------------------------------------- |
 | _(none)_            | windowed, mods loaded from `<game dir>/mods/`                                                           |
 | `--scale N`         | initial window scale (default: auto-fit)                                                                |
+| `--fullscreen`      | start full screen; `--windowed` starts in a window (both override `rothc.ini`)                          |
 | `--sf2 FILE`        | use a specific SoundFont (otherwise: `ROTH_SF2` env, `gm.sf2` beside the binary, or a system soundfont) |
 | `--no-mods`         | start with the mod platform inert (`ROTH_MODS=0` does the same)                                         |
 | `--list-mods`       | resolve and print the installed mods, then exit                                                         |
 | `--strict-mods`     | make mod-validation warnings fatal                                                                      |
 | `--dump-mod-chains` | print the resolved function-override chains at boot                                                     |
 | `--headless`        | no window; publishes the framebuffer to shared memory for the dev viewer                                |
+
+Keys for the window: **Alt+Enter** full screen, **F11** picture shape (4:3 like the original monitor,
+square pixels, fill the window), **Shift+F11** filter (sharp, smooth, raw pixels). The choices are kept
+in `rothc.ini` in the game directory.
 
 ## The dev viewer (optional)
 

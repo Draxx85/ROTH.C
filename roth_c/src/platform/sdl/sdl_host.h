@@ -14,6 +14,9 @@
  * Returns 0 on clean shutdown (window closed / game exited), <0 if SDL failed to init. */
 int sdl_present_run(int scale);
 
+/* Read the window settings (rothc.ini in game_dir). fullscreen: 1/0 overrides the file, -1 keeps it. */
+void sdl_window_settings(const char *game_dir, int fullscreen);
+
 /* M3 auto-sanity (docs/SDL3_FOLD_DESIGN.md §6): probe whether SDL video can initialise (a display +
  * driver exist) WITHOUT committing the game thread. Returns 1 if a window is possible, 0 otherwise.
  * main() calls it before spawning the game thread in windowed mode so a display-less box fails with a

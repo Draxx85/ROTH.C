@@ -1,0 +1,166 @@
+/* sdl_view.c - full screen, picture shape and filter for the game window (see sdl_view.h).
+ * Main thread only. */
+#ifdef ROTH_STANDALONE
+
+#include "sdl/sdl_view.h"
+
+#include <stdio.h>
+#include <string.h>
+
+struct sdl_view g_view;
+
+static const char *const k_shape_ini[VIEW_SHAPES] = { "4:3", "pixels", "stretch" };
+static const char *const k_shape_note[VIEW_SHAPES] = {
+    "Shape: 4:3 (original monitor)", "Shape: square pixels", "Shape: fill the window"
+};
+static const char *const k_filter_ini[VIEW_FILTERS] = { "sharp", "smooth", "pixels" };
+static const char *const k_filter_note[VIEW_FILTERS] = {
+    "Filter: sharp", "Filter: smooth", "Filter: raw pixels"
+};
+
+#define NOTE_MS 2000
+static char s_ini_path[1024];
+static const char *s_note;
+static Uint64 s_note_until;
+
+static int find_name(const char *const *names, int count, const char *value, int fallback)
+{
+    for (int i = 0; i < count; i++)
+        if (SDL_strcasecmp(names[i], value) == 0)
+            return i;
+    fprintf(stderr, "[sdl] rothc.ini: unknown value '%s'\n", value);
+    return fallback;
+}
+
+void sdl_view_load(const char *game_dir)
+{
+    int n = snprintf(s_ini_path, sizeof s_ini_path, "%s/rothc.ini", game_dir);
+    if (n < 0 || (size_t)n >= sizeof s_ini_path) {
+        s_ini_path[0] = 0;
+        return;
+    }
+    FILE *f = fopen(s_ini_path, "r");
+    if (!f)
+        return;
+    char line[128], name[32], value[32];
+    while (fgets(line, sizeof line, f)) {
+        if (sscanf(line, " %31[A-Za-z] = %31[^ \t\r\n;]", name, value) != 2)
+            continue;
+        if (SDL_strcasecmp(name, "Fullscreen") == 0)
+            g_view.fullscreen = SDL_strcasecmp(value, "on") == 0;
+        else if (SDL_strcasecmp(name, "Shape") == 0)
+            g_view.shape = find_name(k_shape_ini, VIEW_SHAPES, value, g_view.shape);
+        else if (SDL_strcasecmp(name, "Filter") == 0)
+            g_view.filter = find_name(k_filter_ini, VIEW_FILTERS, value, g_view.filter);
+    }
+    fclose(f);
+}
+
+static void changed(const char *note)
+{
+    s_note = note;
+    s_note_until = SDL_GetTicks() + NOTE_MS;
+
+    FILE *f = s_ini_path[0] ? fopen(s_ini_path, "w") : NULL;
+    if (!f) {
+        fprintf(stderr, "[sdl] cannot save rothc.ini\n");
+        return;
+    }
+    fprintf(f, "; Window settings. Alt+Enter: full screen, F11: shape, Shift+F11: filter\n"
+               "Fullscreen=%s   ; on, off\n"
+               "Shape=%s   ; 4:3, pixels, stretch\n"
+               "Filter=%s   ; sharp, smooth, pixels\n",
+            g_view.fullscreen ? "on" : "off", k_shape_ini[g_view.shape], k_filter_ini[g_view.filter]);
+    fclose(f);
+}
+
+int sdl_view_key(SDL_Window *win, const SDL_KeyboardEvent *key)
+{
+    static int enter_taken;                      /* the release belongs to the press we took */
+    if (key->scancode == SDL_SCANCODE_RETURN) {
+        if (!key->down) {
+            int taken = enter_taken;
+            enter_taken = 0;
+            return taken;
+        }
+        if (key->repeat)
+            return enter_taken;
+        if (!(key->mod & SDL_KMOD_ALT))
+            return 0;
+        enter_taken = 1;
+        if (SDL_SetWindowFullscreen(win, !g_view.fullscreen)) {
+            g_view.fullscreen = !g_view.fullscreen;
+            changed(g_view.fullscreen ? "Full screen" : "Window");
+        } else {
+            fprintf(stderr, "[sdl] SDL_SetWindowFullscreen: %s\n", SDL_GetError());
+        }
+        return 1;
+    }
+    if (key->scancode == SDL_SCANCODE_F11) {
+        if (key->down && !key->repeat) {
+            if (key->mod & SDL_KMOD_SHIFT) {
+                g_view.filter = (g_view.filter + 1) % VIEW_FILTERS;
+                changed(k_filter_note[g_view.filter]);
+            } else {
+                g_view.shape = (g_view.shape + 1) % VIEW_SHAPES;
+                changed(k_shape_note[g_view.shape]);
+            }
+        }
+        return 1;
+    }
+    return 0;
+}
+
+SDL_FRect sdl_view_rect(int out_w, int out_h, int aspect_w, int aspect_h)
+{
+    SDL_FRect r = { 0, 0, (float)out_w, (float)out_h };
+    if (g_view.shape == VIEW_SHAPE_STRETCH || aspect_w <= 0 || aspect_h <= 0)
+        return r;
+    /* Every screen mode of the game filled a 4:3 monitor: 320x200 and 640x400 (16:10) as well as
+     * the square-pixel ones. Other proportions are a bare movie frame, which keeps its own. */
+    if (g_view.shape == VIEW_SHAPE_4_3 &&
+        aspect_w * 4 >= aspect_h * 5 && aspect_w * 10 <= aspect_h * 16) {
+        aspect_w = 4;
+        aspect_h = 3;
+    }
+    if ((int64_t)out_w * aspect_h > (int64_t)out_h * aspect_w)
+        r.w = SDL_roundf((float)out_h * aspect_w / aspect_h);
+    else
+        r.h = SDL_roundf((float)out_w * aspect_h / aspect_w);
+    r.x = SDL_floorf((out_w - r.w) / 2);
+    r.y = SDL_floorf((out_h - r.h) / 2);
+    return r;
+}
+
+static SDL_ScaleMode scale_mode(void)
+{
+    switch (g_view.filter) {
+    case VIEW_FILTER_SMOOTH: return SDL_SCALEMODE_LINEAR;
+    case VIEW_FILTER_PIXELS: return SDL_SCALEMODE_NEAREST;
+    default:                 return SDL_SCALEMODE_PIXELART;   /* even pixels at any window size */
+    }
+}
+
+void sdl_view_draw(SDL_Renderer *ren, SDL_Texture *tex, int aspect_w, int aspect_h)
+{
+    int out_w, out_h;
+    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+    SDL_RenderClear(ren);
+    if (!SDL_GetCurrentRenderOutputSize(ren, &out_w, &out_h) || out_w <= 0 || out_h <= 0)
+        return;
+    SDL_FRect dst = sdl_view_rect(out_w, out_h, aspect_w, aspect_h);
+    SDL_SetTextureScaleMode(tex, scale_mode());
+    SDL_RenderTexture(ren, tex, NULL, &dst);
+
+    if (s_note && SDL_GetTicks() < s_note_until) {
+        float zoom = SDL_max(1.0f, SDL_floorf(out_h / 360.0f));
+        SDL_FRect box = { 6, 6, SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE * (float)strlen(s_note) + 8, 16 };
+        SDL_SetRenderScale(ren, zoom, zoom);
+        SDL_RenderFillRect(ren, &box);
+        SDL_SetRenderDrawColor(ren, 255, 255, 255, 255);
+        SDL_RenderDebugText(ren, box.x + 4, box.y + 4, s_note);
+        SDL_SetRenderScale(ren, 1, 1);
+    }
+}
+
+#endif /* ROTH_STANDALONE */

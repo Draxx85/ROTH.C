@@ -22,6 +22,7 @@
 
 #include <SDL3/SDL.h>
 #include "shared_fb.h"
+#include "sdl/sdl_view.h"
 #include "sdl/sdl_audio.h"   /* M2: the in-process SDL3 audio consumer (PCM ring + MIDI->TSF) */
 
 #include <stdint.h>
@@ -141,6 +142,17 @@ int sdl_video_preflight(void)
     return 1;
 }
 
+void sdl_window_settings(const char *game_dir, int fullscreen)
+{
+    sdl_view_load(game_dir);
+    if (fullscreen >= 0)
+        g_view.fullscreen = fullscreen;
+}
+
+/* window size at scale 1: the 4:3 screen a 320x200 frame filled */
+#define WINDOW_W 320
+#define WINDOW_H 240
+
 int sdl_present_run(int scale)
 {
     if (!g_shm) {
@@ -152,8 +164,6 @@ int sdl_present_run(int scale)
      * main.c. Tell SDL to keep its hands off signal handlers so our teardown/screenshot path is
      * intact. Must be set before SDL_Init. */
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
-    /* crisp nearest-neighbour upscaling is set per-texture in SDL3 (SDL_SetTextureScaleMode below);
-     * the SDL2 SDL_HINT_RENDER_SCALE_QUALITY global hint is gone (poisoned name in SDL3). */
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {   /* SDL3: bool return, true = ok */
         fprintf(stderr, "[sdl] SDL_Init(VIDEO): %s\n", SDL_GetError());
@@ -166,14 +176,15 @@ int sdl_present_run(int scale)
         scale = 4;
         const SDL_DisplayMode *dm = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
         if (dm && dm->h > 0) {
-            int s = (int)(dm->h * 0.85 / ROTH_FB_H);
+            int s = (int)(dm->h * 0.85 / WINDOW_H);
             scale = s < 2 ? 2 : s;
         }
     }
 
     SDL_Window *win = SDL_CreateWindow("Realms of the Haunting (native host)",
-                                       ROTH_FB_W * scale, ROTH_FB_H * scale,
-                                       SDL_WINDOW_RESIZABLE);
+                                       WINDOW_W * scale, WINDOW_H * scale,
+                                       SDL_WINDOW_RESIZABLE |
+                                       (g_view.fullscreen ? SDL_WINDOW_FULLSCREEN : 0));
     if (!win) {
         fprintf(stderr, "[sdl] SDL_CreateWindow: %s\n", SDL_GetError());
         SDL_Quit();
@@ -189,7 +200,6 @@ int sdl_present_run(int scale)
     SDL_SetRenderVSync(ren, 1);   /* replaces SDL2's PRESENTVSYNC flag; paces the loop to the display */
 
     int cur_tex_w = ROTH_FB_W, cur_tex_h = ROTH_FB_H;
-    int cur_log_w = ROTH_FB_W, cur_log_h = ROTH_FB_H;
     SDL_Texture *tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888,
                                          SDL_TEXTUREACCESS_STREAMING, cur_tex_w, cur_tex_h);
     if (!tex) {
@@ -199,12 +209,6 @@ int sdl_present_run(int scale)
         SDL_Quit();
         return -1;
     }
-    SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
-    /* SDL_SetRenderLogicalPresentation subsumes the viewer's RenderSetLogicalSize + IntegerScale +
-     * the aspect_w/aspect_h juggling (design §2.7, §12): the texture stays cur_w x cur_h (full
-     * detail) and is fit to the logical aspect rectangle, letterboxed to the window. 320x400
-     * double-scan publishes aspect 320x200, so this shows a 4:3-ish image, not a tall portrait. */
-    SDL_SetRenderLogicalPresentation(ren, cur_log_w, cur_log_h, SDL_LOGICAL_PRESENTATION_LETTERBOX);
 
     g_shm->viewer_alive = 1;
 
@@ -239,11 +243,12 @@ int sdl_present_run(int scale)
                 running = 0;
                 break;
             case SDL_EVENT_KEY_DOWN:
-                if (!e.key.repeat)
+                if (!sdl_view_key(win, &e.key) && !e.key.repeat)
                     send_key(e.key.scancode, 1);
                 break;
             case SDL_EVENT_KEY_UP:
-                send_key(e.key.scancode, 0);
+                if (!sdl_view_key(win, &e.key))
+                    send_key(e.key.scancode, 0);
                 break;
             case SDL_EVENT_MOUSE_MOTION:
                 if (grabbed) {
@@ -290,7 +295,7 @@ int sdl_present_run(int scale)
 
         /* Follow the host's current resolution + intended display aspect (viewer.c:304-325). The
          * pixel buffer is cur_w x cur_h; the display aspect (aspect_w:aspect_h) may differ (320x400
-         * publishes 320:200). Texture stays full-detail; logical presentation scales to the aspect. */
+         * publishes 320:200). Texture stays full-detail; sdl_view.c scales it to the chosen shape. */
         int w = (int)g_shm->cur_w, h = (int)g_shm->cur_h;
         if (w <= 0 || w > ROTH_FB_MAXW) w = ROTH_FB_W;
         if (h <= 0 || h > ROTH_FB_MAXH) h = ROTH_FB_H;
@@ -302,12 +307,7 @@ int sdl_present_run(int scale)
             SDL_DestroyTexture(tex);
             tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888,
                                     SDL_TEXTUREACCESS_STREAMING, w, h);
-            SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
             cur_tex_w = w; cur_tex_h = h;
-        }
-        if (aw != cur_log_w || ah != cur_log_h) {
-            SDL_SetRenderLogicalPresentation(ren, aw, ah, SDL_LOGICAL_PRESENTATION_LETTERBOX);
-            cur_log_w = aw; cur_log_h = ah;
         }
 
         /* palette (6-bit VGA DAC) -> ARGB8888, read under the seqlock-lite frame guard */
@@ -327,8 +327,7 @@ int sdl_present_run(int scale)
         } while (f1 != f0 && ++tries < 2);
 
         SDL_UpdateTexture(tex, NULL, rgb, w * 4);
-        SDL_RenderClear(ren);
-        SDL_RenderTexture(ren, tex, NULL, NULL);
+        sdl_view_draw(ren, tex, aw, ah);
         if (shot_path && !shot_done && ++present_ct >= shot_at) {
             SDL_Surface *sh = SDL_RenderReadPixels(ren, NULL);
             if (sh && SDL_SaveBMP(sh, shot_path))
