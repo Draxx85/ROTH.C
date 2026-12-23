@@ -1074,6 +1074,12 @@ void roth_main_sequence(void)
     G16(VA_g_frame_tick_counter + 0x2) = 0;
     r.eax = GADDR(VA_g_cfg_snd_arg); gc_call(&r, 0x10c51);  /* load_sfx_file_wrapper(&g_cfg_snd_arg) */
     gc_call(&r, 0x1602e);                          /* load_icons_all */
+#ifdef ROTH_STANDALONE
+    if (G32(VA_g_reloc_base) == 0) {               /* 3.983 0x1015a: no menu or cursor pictures */
+        G16(VA_g_roth_error_code) = 0xf;
+        goto shutdown;
+    }
+#endif
     gc_call(&r, 0x2fd21);                          /* init_backdrop_image_surface -> ZF */
     if (r.eflags & 0x40) goto shutdown;            /* je 0x102ab (ZF set) */
     r.edx = GADDR(VA_g_msg_starting_midi); gc_call(&r, 0x100e4);  /* dos_print_dollar_string */
@@ -1132,6 +1138,9 @@ void roth_main_sequence(void)
         gc_call(&r, 0x2626f);                      /* apply_audio_volume_settings */
         gc_call(&r, 0x179ee);                      /* game_play_loop */
         gc_call(&r, 0x266ec);                      /* write_roth_ini */
+#ifdef ROTH_STANDALONE
+        G16(VA_g_roth_error_code) = 0;             /* 3.983 0x102c7: map loading leaves its stage number here */
+#endif
     }
 shutdown:                                          /* 0x102ab — teardown chain (always reached) */
     gc_call(&r, 0x1e0a9);                          /* free_dbase100_data */
@@ -1149,6 +1158,17 @@ shutdown:                                          /* 0x102ab — teardown chain
         int32_t idx = (int32_t)(uint16_t)G16(VA_g_roth_error_code) * 2;
         r.eax = (uint32_t)((int32_t)(int16_t)ld32(GADDR(VA_g_init_stage_error_strings + 0xf4) + (uint32_t)idx) + 0x71ec6);
     }
+#ifdef ROTH_STANDALONE
+    {                                              /* 0x10312..0x10332: the original prints the reason */
+        uint32_t code = (uint16_t)G16(VA_g_roth_error_code);
+        if (code != 0 && G16(VA_g_player_movement_enabled + 0xe) == 0) {
+            char line[0x80];
+            roth_sprintf(line, "\nError\t: %s\n$", code == 0xf ? "Unable to locate ICONS.ALL on CD-Disk1"
+                                                          : (const char *)(uintptr_t)(r.eax + OBJ_DELTA));
+            os_dos_print_string((uint32_t)(uintptr_t)line);
+        }
+    }
+#endif
     gc_call(&r, 0x3001b);                          /* reset_das_entry_status_table (eax=report arg) */
     r.eax = (uint32_t)G32(VA_g_image_surface); gc_call(&r, 0x40bc7);   /* free_geometry_buffer_and_selector(g_image_surface) */
     gc_call(&r, 0x2fcd4);                          /* shutdown_render_subsystem */

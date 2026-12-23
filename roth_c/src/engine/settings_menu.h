@@ -11,6 +11,7 @@
 
 uint32_t run_settings_submenu(uint32_t default_ret);
 void     run_movie_menu(void);
+void hide_making_of_movie(void);
 uint32_t menu_append_key_name(char *text, uint32_t len, uint32_t row_value);
 void     menu_assign_key(uint32_t row_value);
 

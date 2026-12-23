@@ -129,6 +129,12 @@ uint32_t run_settings_submenu(uint32_t default_ret)
     }
 }
 
+/* NOMAKING in ROTH.RES (0x24562): the last row goes */
+void hide_making_of_movie(void)
+{
+    s_movie_menu[4] = 2;
+}
+
 void run_movie_menu(void)
 {
     show_box(s_movie_menu, 0);

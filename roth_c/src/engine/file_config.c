@@ -18,6 +18,7 @@
 #include <string.h>
 #include "os_api.h"      /* os_dos_delete (dos_delete_file 0x41ad4 -> c2 contract) */
 #include "key_bindings.h"
+#include "settings_menu.h"
 
 /* raw runtime-memory accessors (for values that are ALREADY host/rebased addresses) */
 #define R8(p)  (*(volatile uint8_t  *)(uintptr_t)(p))
@@ -616,7 +617,12 @@ uint32_t load_dbase300_chunk(uint32_t index)
     dos_lseek(handle, index << 3, 0);                        /* dos_lseek(handle, index*8, whence 0=SET) (C2) */
     int32_t size = 0;
     dos_read_items((uint32_t)(uintptr_t)&size, 1, 4, handle);   /* dos_read_items(&size,1,4,handle) (C2) */
-    if (size > 0x11800) return 0;                                    /* too big -> eax=0 */
+    if (size > 0x11800) {                                            /* too big -> eax=0 */
+#ifdef ROTH_STANDALONE
+        dos_close_handle(handle);                           /* 3.983 0x155f0; 3.925 leaves the file open */
+#endif
+        return 0;
+    }
     uint32_t items = dos_read_items((uint32_t)G32(VA_g_dbase300_chunk_buf),   /* read `size` bytes -> dest (C2) */
                                            (uint32_t)size, 1, handle);
     dos_close_handle(handle);                               /* dos_close_handle (C2) */
@@ -813,6 +819,17 @@ void read_roth_ini(void)
  * then pool_find_free_chunk a scratch block and parse the "VERSION A HIRES F BLUR F VESA F ..."
  * template (@0x1049b) into it; apply HIRES / VESA flags, set the SFX/level/DAS asset dirs, load the
  * map list, copy the 0x80-byte version string, and free the block. No args, void. In-game (startup). */
+#ifdef ROTH_STANDALONE
+/* 3.983 0x104d1: NOMAKING is new, so MAPS and GDVS sit one field later than in 3.925 */
+static char s_config_keywords[] = "VERSION=A;HIRES=F;BLUR=F;VESA=F;SND=A;DAS2=A;NOMAKING=F;MAPS=A;GDVS=A;";
+#define RES_KEYWORDS s_config_keywords
+#define RES_MAPS     0x1c
+#define RES_GDVS     0x20
+#else
+#define RES_KEYWORDS GADDR(VA_g_config_keyword_template)
+#define RES_MAPS     0x18
+#define RES_GDVS     0x1c
+#endif
 void load_roth_res(void)
 {
     uint32_t esi = (uint32_t)G32(VA_g_response_file_arg);                         /* g_response_file_arg */
@@ -845,16 +862,19 @@ void load_roth_res(void)
     uint32_t chunk = pool_find_free_chunk((uint32_t *)(uintptr_t)(uint32_t)G32(VA_g_game_heap_handle), 0x800); /* 0x35cb4 */
     if (chunk == 0) return;
     uint32_t r = parse_config_keywords(
-        (uint8_t *)(uintptr_t)GADDR(VA_g_arg_token_buf + 0x2), (uint8_t *)(uintptr_t)GADDR(VA_g_config_keyword_template),
+        (uint8_t *)(uintptr_t)GADDR(VA_g_arg_token_buf + 0x2), (uint8_t *)(uintptr_t)RES_KEYWORDS,
         (uint8_t *)(uintptr_t)chunk, 0x800);
     if (r != 0) {
         uint8_t *ebx = (uint8_t *)(uintptr_t)r;
         if (*(int32_t *)(ebx + 4) != 0) cmd_set_hires();           /* 0x1089c cmd_set_hires */
         if (*(int32_t *)(ebx + 8) != 0) set_90bf8_ffff();               /* 0x108d4 */
+#ifdef ROTH_STANDALONE
+        if (*(int32_t *)(ebx + 0x18) != 0) hide_making_of_movie(); /* 3.983 0x10567 */
+#endif
         fc_set_cfg_asset(*(uint32_t *)(ebx + 0x10), (uint32_t)GADDR(VA_g_cfg_snd_arg), 0x584653); /* "SFX" */
-        fc_set_cfg_asset(*(uint32_t *)(ebx + 0x1c), (uint32_t)GADDR(VA_g_dir_gdv), 0);
+        fc_set_cfg_asset(*(uint32_t *)(ebx + RES_GDVS), (uint32_t)GADDR(VA_g_dir_gdv), 0);
         fc_set_cfg_asset(*(uint32_t *)(ebx + 0x14), (uint32_t)GADDR(VA_g_cfg_das2_arg), 0x534144); /* "DAS" */
-        load_map_list((const uint8_t *)(uintptr_t)*(uint32_t *)(ebx + 0x18)); /* 0x1059b (ESI) */
+        load_map_list((const uint8_t *)(uintptr_t)*(uint32_t *)(ebx + RES_MAPS)); /* 0x1059b (ESI) */
         uint32_t vsrc = *(uint32_t *)(ebx);
         if (vsrc != 0)
             memcpy((void *)(uintptr_t)GADDR(VA_g_version_string), (const void *)(uintptr_t)vsrc, 0x80); /* version string */
