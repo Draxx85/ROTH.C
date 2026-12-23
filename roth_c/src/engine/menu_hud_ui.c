@@ -2036,6 +2036,13 @@ uint32_t run_settings_menu(uint32_t item, uint32_t default_ret)
     return ret;
 }
 
+/* The save and load boxes show 5 rows; word +0xe of their descriptors is how far they scroll. */
+static void set_save_slot_scroll_range(void)
+{
+    G16(VA_g_vol_music + 0xb5  + 0xe) = SAVE_SLOTS - 5;    /* save, desc 0x71c0d */
+    G16(VA_g_vol_music + 0x105 + 0xe) = SAVE_SLOTS - 5;    /* load, desc 0x71c5d */
+}
+
 /* run_options_menu (canon 0x26501, 295 B, INTERACTIVE) — the in-game pause menu loop
  * (g_menu_frontend_flag=0; desc 0x71b6d flags 0x8c1) -> EAX: 0 = resume, (slot<<16)+2 = save,
  * (slot<<16)+3 = load, hi16-1 for the 0x?03e8 settings action codes; gallery (0x7d0) runs
@@ -2046,13 +2053,14 @@ uint32_t run_settings_menu(uint32_t item, uint32_t default_ret)
 uint32_t run_options_menu(uint32_t eax)
 {
     (void)eax;
+    set_save_slot_scroll_range();
     for (;;) {
         G32(VA_g_menu_frontend_flag) = 0;
         uint32_t raw = show_message_box((uint32_t)GADDR(VA_g_vol_music + 0x15), 0x8c1);
         uint32_t m = raw & 0x1fff;
         if (m < 3) {
             if (m == 2) {                       /* Load (desc 0x71c5d, flags 0x4d) */
-                uint8_t names[0x1b0];
+                uint8_t names[SAVE_SLOTS * SAVE_NAME_SIZE];
                 for (uint32_t i = 0; i < 5; i++)
                     *(volatile uint32_t *)(GADDR(VA_g_vol_music + 0x11d) + i * 0xc) = (uint32_t)(uintptr_t)names;
                 read_savegame_slot_names((uint32_t)(uintptr_t)names);
@@ -2062,7 +2070,7 @@ uint32_t run_options_menu(uint32_t eax)
                     return (r << 16) + 3;
             }
         } else if (m == 3) {                    /* Save (desc 0x71c0d, flags 0x4f) */
-            uint8_t names[0x1b0];
+            uint8_t names[SAVE_SLOTS * SAVE_NAME_SIZE];
             for (uint32_t i = 0; i < 5; i++)
                 *(volatile uint32_t *)(GADDR(VA_g_vol_music + 0xcd) + i * 0xc) = (uint32_t)(uintptr_t)names;
             read_savegame_slot_names((uint32_t)(uintptr_t)names);
@@ -2089,6 +2097,7 @@ uint32_t run_options_menu(uint32_t eax)
 uint32_t run_main_menu(uint32_t eax)
 {
     (void)eax;
+    set_save_slot_scroll_range();
     uint32_t fl = 0x201;
 #ifdef ROTH_STANDALONE
     /* 3.983: the new-game row opens the difficulty menus (settings case 4) */
@@ -2106,7 +2115,7 @@ uint32_t run_main_menu(uint32_t eax)
         if (m <= 1)
             return 0xa;                         /* play (Esc/row 1 both start the game) */
         if (m == 2) {                           /* Load */
-            uint8_t names[0x1b0];
+            uint8_t names[SAVE_SLOTS * SAVE_NAME_SIZE];
             for (uint32_t i = 0; i < 5; i++)
                 *(volatile uint32_t *)(GADDR(VA_g_vol_music + 0x11d) + i * 0xc) = (uint32_t)(uintptr_t)names;
             read_savegame_slot_names((uint32_t)(uintptr_t)names);

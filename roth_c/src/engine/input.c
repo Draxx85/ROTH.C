@@ -710,7 +710,13 @@ void key_cycle_display_type_alt(void)
 {
     begin_screen_draw();                       /* 0x11ca9 re-pointed */
     if (G8(VA_g_display_type) != 0) {
+#ifdef ROTH_STANDALONE
+        /* toggle_video_display_mode 0x2e609 rewrites VGA planes and CRTC registers, which the host
+         * does not have; the mode-set path switches between the same two modes, 320x200 and 320x400 */
+        set_resolution_index_and_cycle((G16(VA_g_video_mode_flags) & 4) ? 1u : 2u);
+#else
         in_bridge(0x2e609);                           /* call toggle_video_display_mode */
+#endif
     } else {
         uint32_t eax = (G32(VA_g_screen_resolution_index) == 2) ? 1u : 2u;
         in_bridge_eax(0x147f4, eax);                  /* call set_resolution_index_and_cycle */

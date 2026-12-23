@@ -1278,7 +1278,7 @@ uint32_t read_savegame_slot_names(uint32_t buf)
 {
     uint8_t path[0x140], namebuf[0x40], hdr[8];
     uint32_t cell = buf;
-    for (int slot = 1; slot <= 9; slot++, cell += 0x30) {
+    for (int slot = 1; slot <= SAVE_SLOTS; slot++, cell += SAVE_NAME_SIZE) {
         build_game_path((uint8_t *)(uintptr_t)path,
                   (const uint8_t *)(uintptr_t)GADDR(VA_g_dir_gdv + 0x50), (const uint8_t *)(uintptr_t)GADDR(VA_g_heap_free_list + 0x8a4));  /* dir */
         sv_sprintf((uint32_t)(uintptr_t)namebuf, (uint32_t)GADDR(VA_g_heap_free_list + 0x8ad), (uint32_t)slot);
@@ -1582,7 +1582,7 @@ uint32_t write_savegame_file(uint32_t slot)
     uint32_t fh = dos_open_file((uint32_t)(uintptr_t)path, 1);  /* dos_open_file(path, mode 1=create/write) (C2) */
     SVLOG("write path='%s' fh=0x%x psize=0x%x\n", (char *)path, fh, psize);
     if (fh != 0) {
-        sv_bridge(0x2196a, fh, 1, 3, fh);                          /* chunk 1: {id=1, size=3} version (header only) */
+        sv_bridge(0x2196a, fh, 1, SAVE_VERSION, fh);               /* chunk 1: {id=1, size=version} (header only) */
 
         sv_bridge(0x2196a, fh, 0xa, 0x30, fh);                     /* chunk 0xa header */
         dos_write_items((uint32_t)GADDR(VA_g_message_resource_handle + 0x14), 1, 0x30, fh); /*   + 0x30 bytes from 0x83d3c (C2) */

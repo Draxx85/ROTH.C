@@ -1049,6 +1049,14 @@ void snapshot_menu_and_save(void);                                              
 void capture_screen_thumbnail(uint32_t dst, uint32_t src, uint32_t lut);            /* 0x142b7 (EAX=dst; 2x2-avg downscale screen -> 78x56 thumbnail via fs blend LUT) */
 uint32_t bundle_level_states(uint32_t save_handle);                                 /* 0x2198e (Layer C, LIVE-SWAP; EAX=save handle -> 1 ok/0 fail; bundle per-level temp state files) */
 uint32_t copy_save_chunk_to_file(uint32_t name, uint32_t size, uint32_t src_handle, uint32_t buffer); /* 0x21afd (Layer C; EAX=name,EDX=size,EBX=src,ECX=buf -> 1/0; extract a chunk to a temp file) */
+#ifdef ROTH_STANDALONE                 /* 3.983 */
+#define SAVE_VERSION 5                 /* 3.983 rejects anything lower; 3.925 wrote 3, still accepted here */
+#define SAVE_SLOTS   19
+#else
+#define SAVE_VERSION 3
+#define SAVE_SLOTS   9
+#endif
+#define SAVE_NAME_SIZE 0x30
 uint32_t read_savegame_slot_names(uint32_t buf);                                    /* 0x21cc5 (Layer C; EAX=slot-name buffer; read each slot's name for the menu) */
 uint32_t read_savegame_thumbnail(uint32_t slot);                                    /* 0x21b9f (Layer C; EAX=slot -> das-cache handle/0; load a slot's thumbnail) */
 uint32_t prompt_save_overwrite(const regs_t *in);                                   /* 0x26349 (Layer C, INTERACTIVE; ABI_REGS_EAX -> EAX choice; wraps show_message_box, needs interactive-lift mode) */
