@@ -1450,6 +1450,9 @@ void     key_toggle_wireframe_map(void);           /* 0x1444c */
 void     key_n_vestigial(void);                    /* 0x145a4 (DEAD) */
 void     key_set_view_scale(void);                 /* 0x14573 (bridges configure_render_viewport) */
 void     key_gamma_increase(void);                 /* 0x14601 (DEAD; flow_succ body — shared DAC tail) */
+#ifdef ROTH_STANDALONE
+void     set_gamma_level(uint32_t level);
+#endif
 void     key_gamma_decrease(void);                 /* 0x145ec (floors at 0, falls into the increase tail) */
 void     key_f7_noop(void);                        /* 0x17fd1 (DEAD; 1-byte ret) */
 void     key_toggle_help_overlay(void);            /* 0x17fc0 (DEAD; flow_succ -> key_f7_noop) */

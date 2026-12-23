@@ -21,6 +21,7 @@
 #include "common.h"
 #include "engine.h"
 #include "difficulty.h"
+#include "settings_menu.h"
 
 /* ============================================================================================
  * LAYER A — UI panel primitives (leaves)
@@ -1282,6 +1283,11 @@ static void mh_tile(int32_t x, int32_t y, uint32_t tile)
  * (call_orig bridges). Original preserves EBX/ECX (push/pop) -> ABI_EAX4 leaves ctx ebx/ecx
  * untouched, which reproduces that. In-game live-swap only (DAS tiles + input ring +
  * non-idempotent scroll state); interactive (shm_tick pumps tick 0x90bcc + the input ring). */
+#ifdef ROTH_STANDALONE
+#define SLIDER_UP_HOLD 2                   /* hold_dir while a slider rises: 2 repeats the right button */
+#else
+#define SLIDER_UP_HOLD 1
+#endif
 uint32_t show_message_box(uint32_t desc_in, uint32_t flags)
 {
     uint32_t *desc    = (uint32_t *)(uintptr_t)desc_in;
@@ -1342,6 +1348,10 @@ uint32_t show_message_box(uint32_t desc_in, uint32_t flags)
                 else               len = 1;
             } else {
                 len = resolve_dbase100_text((uint32_t)(uintptr_t)cur, 0x50, id, 0);
+#ifdef ROTH_STANDALONE
+                if (*(uint32_t *)(void *)(ent + 8) & MENU_ROW_KEY)
+                    len = menu_append_key_name((char *)cur, len, *(uint32_t *)(void *)(ent + 8));
+#endif
             }
             cur += len;
             cur[-1] = 0xa;
@@ -1625,7 +1635,12 @@ uint32_t show_message_box(uint32_t desc_in, uint32_t flags)
             else if (G8(VA_g_mouse_buttons_prev) & 1) cursor_shape = 0x270;
             /* cursor action flags -> synthesize a key from the hit */
             if (G8(VA_g_cursor_secondary_action_flag) != 0 || G8(VA_g_cursor_primary_action_flag) != 0) {
+#ifdef ROTH_STANDALONE
+                /* 3.983 0x255fd: the left button lowers a slider, the right one raises it */
+                uint32_t a = (G8(VA_g_cursor_secondary_action_flag) != 0) ? 1u : 0u;
+#else
                 uint32_t a = (G8(VA_g_cursor_secondary_action_flag) == 0) ? 1u : 0u;
+#endif
                 G8(VA_g_cursor_primary_action_flag) = 0;
                 G8(VA_g_cursor_secondary_action_flag) = 0;
                 action = a + 1;
@@ -1789,6 +1804,10 @@ uint32_t show_message_box(uint32_t desc_in, uint32_t flags)
                     G32(VA_g_dialogue_busy_flag + 0x36) = 0;
                     finish_dialogue_record_eval();
                 }
+#ifdef ROTH_STANDALONE
+                if (val & MENU_ROW_KEY)                         /* 3.983 0x25a18 */
+                    menu_assign_key(val);
+#endif
                 if (val & 0x80000000u) {                        /* toggle (mutual-exclusion pairs) */
                     uint32_t idx = val & 0xff;
                     volatile int32_t *tg = (volatile int32_t *)(GADDR(VA_g_active_weapon_ammo_cap + 0x18) + idx * 4);
@@ -1841,14 +1860,14 @@ uint32_t show_message_box(uint32_t desc_in, uint32_t flags)
                     if (action == 1) {
                         v += 0x10;
                         if ((int32_t)(int16_t)v > 0x100) v = 0x100;
-                        hold_accum = 1; hold_dir = 1;
+                        hold_accum = 1; hold_dir = SLIDER_UP_HOLD;
                         result = 0;
                         prev_sel = -8;
                     }
                     if (action == 2) {
                         v -= 0x10;
                         if ((int32_t)(int16_t)v < 0) v = 0;
-                        hold_accum = 1; hold_dir = 2;
+                        hold_accum = 1; hold_dir = 3 - SLIDER_UP_HOLD;
                         result = 0;
                         prev_sel = -8;
                     }
@@ -1863,6 +1882,12 @@ uint32_t show_message_box(uint32_t desc_in, uint32_t flags)
                         cursor_shape = 0x268;
                         G32(VA_g_cursor_mask_data) = (int32_t)*(volatile uint8_t *)(GADDR(VA_g_vol_music + 0x4) + gi);
                     }
+#ifdef ROTH_STANDALONE
+                    if (val & MENU_ROW_GAMMA) {                 /* 3.983 0x25cc0 */
+                        cursor_shape = 0x268;
+                        set_gamma_level((uint32_t)(int32_t)(int16_t)v >> 4);
+                    }
+#endif
                 }
                 if (val & 0x2000000) {                          /* recurse: settings dispatcher */
                     int32_t save_off = G32(VA_g_active_weapon_ammo_cap + 0x14);            /* 0x24c72 preserves EBX ->
@@ -1938,6 +1963,9 @@ uint32_t run_settings_menu(uint32_t item, uint32_t default_ret)
             ret = 0x203e9;
         break;
     case 1:
+#ifdef ROTH_STANDALONE
+        ret = run_settings_submenu(default_ret);    /* 3.983 0x2487c */
+#else
         for (;;) {
             uint32_t r = show_message_box(
                 (uint32_t)(G32(VA_g_menu_frontend_flag) != 0 ? GADDR(VA_g_mouse_speed + 0xa0) : GADDR(VA_g_mouse_speed + 0x5c)), 0);
@@ -2015,6 +2043,7 @@ uint32_t run_settings_menu(uint32_t item, uint32_t default_ret)
             if (r == 0)
                 break;
         }
+#endif
         break;
     case 2:
 #ifdef ROTH_STANDALONE
@@ -2025,7 +2054,11 @@ uint32_t run_settings_menu(uint32_t item, uint32_t default_ret)
             ret = 0x703e9;
         break;
     case 3:
+#ifdef ROTH_STANDALONE
+        run_movie_menu();                           /* 3.983 0x248b3: another order */
+#else
         show_message_box((uint32_t)GADDR(VA_g_choice_selected_index + 0x5a4), 0);
+#endif
         break;
 #ifdef ROTH_STANDALONE
     case 4:                                     /* 3.983 0x248c4 */

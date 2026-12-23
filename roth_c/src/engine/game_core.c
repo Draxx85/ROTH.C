@@ -811,6 +811,13 @@ L17b4a:                                            /* ebx==2: run the main menu 
     if (r.eax >= 3) {                              /* cmp eax,3; jb 0x17b67 */
         if (r.eax <= 3) goto L17af5;               /* jbe (==3) -> load */
         if (r.eax == 0xa) goto L17b17;             /* ==10 -> new game */
+#ifdef ROTH_STANDALONE
+        if (r.eax == 4) {                          /* 3.983 0x17a47: screen mode chosen at the main menu */
+            r.eax = (uint32_t)G32(VA_g_selected_video_mode);
+            gc_call(&r, 0x147e6);                  /* set_resolution_index_and_cycle_display */
+            gc_call(&r, 0x17317);                  /* repaint_hud_and_present */
+        }
+#endif
         goto L17b6c;
     }
     if (r.eax == 1) goto L17b25;                   /* ==1 -> quit */

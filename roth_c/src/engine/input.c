@@ -487,8 +487,18 @@ static void gamma_apply_tail(void)                    /* 0x14608 */
                                                         * out-loop is a no-op under the oracle (lift's
                                                         * g_os_port_out is NULL; orig's `out`s NOP'd). */
 }
+#ifdef ROTH_STANDALONE
+void set_gamma_level(uint32_t level)                  /* 3.983 0x146aa: the gamma slider */
+{
+    G16(VA_g_gamma_level) = (uint16_t)level;
+    gamma_apply_tail();
+}
+#endif
 void key_gamma_increase(void)
 {
+#ifdef ROTH_STANDALONE
+    if (G16(VA_g_gamma_level) == 0x10) return;        /* 3.983 0x146cc: the slider's maximum */
+#endif
     G16(VA_g_gamma_level) = (uint16_t)(G16(VA_g_gamma_level) + 1);      /* inc word [0x89f12] */
     gamma_apply_tail();
 }

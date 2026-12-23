@@ -19,5 +19,7 @@ void key_bindings_reset(void);
 void key_bindings_load(const uint8_t *ini_record);
 int  key_bindings_format(char *out, int (*fmt)(char *, const char *, ...));
 int  key_bindings_hides_shortcut(uint8_t scancode);
+const char *key_binding_name(uint32_t scancode); /* NULL when the key cannot be bound */
+void key_bindings_assign(uint32_t index, uint8_t scancode);
 
 #endif

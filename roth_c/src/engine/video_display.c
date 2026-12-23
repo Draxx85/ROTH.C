@@ -586,10 +586,25 @@ void mark_overlay_dirty_rects(void)
  * [0x7041a], pixels 0x7041c) into palette indices at 0x7675c, then blit the remapped glyph. */
 void remap_builtin_palette_image(void)
 {
+#ifdef ROTH_STANDALONE
+    /* 3.983 0x10d73: match the fixed interface colors against the palette without gamma, which
+     * can now be set before the first map loads */
+    uint16_t gamma = G16(VA_g_gamma_level);
+    if (gamma != 0) {
+        G16(VA_g_gamma_level) = 0;
+        read_das_palette();
+    }
+#endif
     int32_t count = (uint16_t)G16(VA_g_cfg_das2_arg + 0x13e);
     remap_rgb_to_palette_indices(count, (const uint8_t *)GADDR(VA_g_cfg_das2_arg + 0x140),
                                         (uint8_t *)GADDR(VA_g_player_movement_enabled + 0x12));
     blit_remapped_cursor_glyph();
+#ifdef ROTH_STANDALONE
+    if (gamma != 0) {
+        G16(VA_g_gamma_level) = gamma;
+        read_das_palette();
+    }
+#endif
 }
 
 /* ---------------------- copy_vesa_mode_list_block (0x27f9b) ----------------------

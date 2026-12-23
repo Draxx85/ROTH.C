@@ -192,7 +192,7 @@ else
 ENGINE_STANDALONE_CFLAGS := $(STANDALONE_CFLAGS) -fpatchable-function-entry=5,0
 endif
 
-LIFT_TUS := renderer raw_commands math_util memory_pool collision_physics text_font automap doors savegame player dbase100 gdv_cutscene weapon_combat inventory game_core audio das_assets input blit_2d video_display render_world menu_hud_ui map_load dialogue_ui file_config dos_runtime entity_ai dpmi_dos_os key_bindings difficulty
+LIFT_TUS := renderer raw_commands math_util memory_pool collision_physics text_font automap doors savegame player dbase100 gdv_cutscene weapon_combat inventory game_core audio das_assets input blit_2d video_display render_world menu_hud_ui map_load dialogue_ui file_config dos_runtime entity_ai dpmi_dos_os key_bindings difficulty settings_menu
 STANDALONE_LIFT_OBJS := $(addprefix $(BUILD)/,$(addsuffix _if.o,$(LIFT_TUS)))
 
 # the always-native host services (compiled plain here for the product)
@@ -427,7 +427,7 @@ dist-win: _dist-win-guard $(PRODUCT_BIN)
 	mkdir -p $(DIST_WIN)/mods   # drop plugin folders (mods/<name>/plugin.dll) here at runtime
 	@echo "== dist-win/ built =="; ls -la $(DIST_WIN)
 
-ENGINE_HDRS := $(ENGINE)/engine.h $(ENGINE)/common.h $(ENGINE)/g_names.h $(ENGINE)/key_bindings.h $(ENGINE)/difficulty.h
+ENGINE_HDRS := $(ENGINE)/engine.h $(ENGINE)/common.h $(ENGINE)/g_names.h $(ENGINE)/key_bindings.h $(ENGINE)/difficulty.h $(ENGINE)/settings_menu.h
 
 $(BUILD):
 	mkdir -p $(BUILD)
