@@ -41,6 +41,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "common.h"
+#include "difficulty.h"
 
 /* Diagnostic logging for the Layer-C live-swap bring-up (host only; gated on ROTH_SAVEDBG). The oracle
  * never calls the Layer-C orchestrators, so this is dormant there. -1 = unread; cached after the first. */
@@ -138,7 +139,12 @@ void strip_transient_flags_for_save(uint32_t buf)
  * no segments. EDX/ECX callee-saved (push/pop). */
 uint32_t write_player_state_chunk(uint32_t rec)
 {
+#ifdef ROTH_STANDALONE
+    WW(rec + 0x2c, G16(VA_g_player_height + 0x4));   /* 3.983: height word, then difficulty word */
+    WW(rec + 0x2e, difficulty_save_word());
+#else
     WD(rec + 0x2c, (uint32_t)G32(VA_g_player_height + 0x4));
+#endif
     WW(rec + 0x28, G16(VA_g_player_height));
     WD(rec + 0x1c, (uint32_t)G32(VA_g_view_pitch));
     WD(rec + 0x20, (uint32_t)G32(VA_g_view_pitch_applied));
@@ -158,10 +164,12 @@ uint32_t write_player_state_chunk(uint32_t rec)
 
     WD(rec + 0x18, (uint32_t)G32(VA_g_player_health));
 
+#ifndef ROTH_STANDALONE                              /* 3.983 moved this restore to the read side */
     uint16_t w = RW(rec + 0x28);                     /* re-read the just-stored height word */
     G16(VA_g_player_height) = w;
     G16(VA_g_player_height + 0x2) = w;
     G32(VA_g_player_height + 0x4) = (int32_t)RD(rec + 0x2c);
+#endif
     return 0x30;
 }
 
@@ -192,6 +200,13 @@ void read_player_state_chunk(uint32_t rec)
     G32(VA_g_selected_item_primary) = v;
 
     G32(VA_g_player_health) = (int32_t)RD(rec + 0x18);
+#ifdef ROTH_STANDALONE
+    uint16_t w = RW(rec + 0x28);                     /* 3.983 0x3e1e9 */
+    G16(VA_g_player_height) = w;
+    G16(VA_g_player_height + 0x2) = w;
+    G32(VA_g_player_height + 0x4) = (int16_t)RW(rec + 0x2c);
+    difficulty_load_word(RW(rec + 0x2e));
+#endif
 }
 
 /* ============================ write_state_object_links (0x35735) ============================

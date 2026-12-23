@@ -15,6 +15,7 @@
 #include "common.h"
 #include "engine.h"
 #include <string.h>
+#include "difficulty.h"
 
 /* ---- entity_def_cache_build_entry (0x1e2a4): resolve id -> DBASE100 record -> def struct -----
  *   push ebx; ebx=eax(dest); eax=edx(id); call lookup_dbase100_record_by_id; test eax,eax; je out;
@@ -1012,6 +1013,9 @@ static void ud_projectile(uint32_t rec)
                          * distance-variant impact sound. */
                         resolve_projectile_target_entity(slot, (uint32_t)dmg);  /* 0x4271c (EAX preserved) */
                         *(volatile uint8_t *)(uintptr_t)(slot + 0x21) = 0x18;  /* pain timer */
+#ifdef ROTH_STANDALONE
+                        dmg = difficulty_scale_damage_to_enemy(dmg);           /* 3.983 0x42a68 */
+#endif
                         int32_t hp = *(volatile int32_t *)(uintptr_t)(slot + 0xc) - dmg;
                         *(volatile int32_t *)(uintptr_t)(slot + 0xc) = hp;
                         if (hp <= 0) {                   /* killed: hp := damage, dying flag */

@@ -16,6 +16,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "common.h"
+#include "difficulty.h"
 
 /* ======================================================================================
  * C — Damage to player (pure HP arithmetic; oracle).
@@ -53,6 +54,9 @@ void apply_reduced_damage_to_player(uint32_t eax)
         apply_direct_damage_to_player(eax);
         return;
     }
+#ifdef ROTH_STANDALONE
+    eax = difficulty_scale_damage_to_player(eax);          /* 3.983 0x3208e */
+#endif
     uint32_t edx = (uint32_t)((int32_t)eax * (int32_t)G32(VA_g_value_reduction_factor));  /* imul edx,[0x81e30] */
     edx >>= 0xb;                                           /* shr edx,0xb */
     eax -= edx;                                            /* sub eax,edx */

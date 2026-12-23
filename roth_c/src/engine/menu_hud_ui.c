@@ -20,6 +20,7 @@
 #include <string.h>
 #include "common.h"
 #include "engine.h"
+#include "difficulty.h"
 
 /* ============================================================================================
  * LAYER A — UI panel primitives (leaves)
@@ -2016,12 +2017,21 @@ uint32_t run_settings_menu(uint32_t item, uint32_t default_ret)
         }
         break;
     case 2:
+#ifdef ROTH_STANDALONE
+        /* 3.983: confirming a new game opens the difficulty menus (case 4) */
+        G32(VA_g_mouse_speed + 0x30 + 0x1c) = (int32_t)MENU_ROW_SELECT_DIFFICULTY;
+#endif
         if (show_message_box((uint32_t)GADDR(VA_g_mouse_speed + 0x30), 0) == 1)
             ret = 0x703e9;
         break;
     case 3:
         show_message_box((uint32_t)GADDR(VA_g_choice_selected_index + 0x5a4), 0);
         break;
+#ifdef ROTH_STANDALONE
+    case 4:                                     /* 3.983 0x248c4 */
+        select_difficulty();
+        break;
+#endif
     }
     return ret;
 }
@@ -2080,11 +2090,19 @@ uint32_t run_main_menu(uint32_t eax)
 {
     (void)eax;
     uint32_t fl = 0x201;
+#ifdef ROTH_STANDALONE
+    /* 3.983: the new-game row opens the difficulty menus (settings case 4) */
+    G32(VA_g_vol_music + 0x65 + 0x1c) = (int32_t)MENU_ROW_SELECT_DIFFICULTY;
+#endif
     for (;;) {
         G32(VA_g_menu_frontend_flag) = 1;
         uint32_t raw = show_message_box((uint32_t)GADDR(VA_g_vol_music + 0x65), fl);
         fl = 1;
         uint32_t m = raw & 0x1fff;
+#ifdef ROTH_STANDALONE
+        if (m == 0)
+            select_difficulty();                /* 3.983 0x261df: Esc starts a game too */
+#endif
         if (m <= 1)
             return 0xa;                         /* play (Esc/row 1 both start the game) */
         if (m == 2) {                           /* Load */

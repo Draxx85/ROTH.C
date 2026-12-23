@@ -18,6 +18,7 @@
  */
 #include "common.h"
 #include "key_bindings.h"
+#include "difficulty.h"
 
 /* ===================== A. keyboard ISR + scancode ring ===================== */
 
@@ -558,7 +559,11 @@ void key_toggle_easy_select(void)
  * show_timed_message [L]. */
 void key_show_version(void)
 {
+#ifdef ROTH_STANDALONE
+    show_game_status();                               /* 3.983 0x1e5f8 */
+#else
     show_timed_message((const char *)GADDR(VA_g_version_string));
+#endif
 }
 
 /* key_flush_texture_cache (0x144fb, 11B; DEAD): reset the DAS entry status table
