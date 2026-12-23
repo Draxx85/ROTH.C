@@ -19,6 +19,7 @@
 #include "common.h"
 #include "key_bindings.h"
 #include "difficulty.h"
+#include "screenshot.h"
 
 /* ===================== A. keyboard ISR + scancode ring ===================== */
 
@@ -419,6 +420,12 @@ void keymap_dispatch(void)
             G32(VA_g_console_input_numeric_only + 0x4) = 0;
             continue;
         }
+        if (al == 0x29 || al == 0x58) {               /* 3.983-only entries: backquote 0x14577, F12 0x27b2a */
+            if (al == 0x29) key_m_toggle_render_mode();
+            else save_screenshot();
+            G32(VA_g_console_input_numeric_only + 0x4) = 0;
+            continue;
+        }
         if (key_bindings_hides_shortcut(al)) return;  /* no 3.983 entry: same as an unmatched key */
 #endif
         uint32_t e = 0x7093d;                         /* mov ebx,0x7093d */
@@ -547,11 +554,24 @@ void key_toggle_subtitles(void)
 {
     G32(VA_g_active_weapon_ammo_cap + 0x1c) = ~G32(VA_g_active_weapon_ammo_cap + 0x1c);
     int32_t eax = G32(VA_g_active_weapon_ammo_cap + 0x1c);
+#ifdef ROTH_STANDALONE
+    /* 3.983 0x1faae. The four flags mean "off": speech text, speech sound, movie text, movie sound.
+     * Turning text off turns both sounds on, and is refused when there is no sound device. */
+    if (eax != 0 && G32(VA_g_sound_enabled) == 0)
+        eax = 0;
+    if (eax != 0) {
+        G32(VA_g_voice_decode_suspended) = 0;
+        G32(VA_g_voice_decode_suspended + 0x8) = 0;
+    }
+    G32(VA_g_active_weapon_ammo_cap + 0x1c) = eax;
+    G32(VA_g_voice_decode_suspended + 0x4) = eax;
+#else
     if (eax != 0) {
         G32(VA_g_voice_decode_suspended) = 0;
         G32(VA_g_voice_decode_suspended + 0x8) = 0;
     }
     G32(VA_g_voice_decode_suspended + 0x8) = eax;
+#endif
     show_no_ammo_message((eax & 1) ? 1u : 0u); /* test al,1; setne; movsx; fallthrough */
 }
 
@@ -812,6 +832,18 @@ void poll_mouse_motion(void)
     int32_t ecx = (int32_t)(int16_t)io.ecx;           /* movsx ecx,cx */
     int32_t edx = (int32_t)(int16_t)io.edx;           /* movsx edx,dx */
     if (G8(VA_g_mouse_relative_mode) != 0) {                           /* hardware-cursor mode */
+#ifdef ROTH_STANDALONE
+        /* 3.983 0x1185f: the MouseSpeed setting (the cursor scale) also applies to mouse look */
+        int16_t look_scale = (int16_t)G16(VA_g_pixel_extent_scale);
+        if (look_scale == 0) return;
+        ecx = (int16_t)(ecx * 32 / look_scale);
+        edx = (int16_t)(edx * 32 / look_scale);
+        G32(VA_g_mouse_dx) += ecx;
+        G32(VA_g_mouse_dy) += edx;
+        if ((ecx | G32(VA_g_mouse_dy)) != 0)          /* 0x11897 tests the new dx, the summed dy */
+            G32(VA_g_console_input_numeric_only + 0x4) = 0;
+        return;
+#endif
         G32(VA_g_mouse_dx) += ecx;
         G32(VA_g_mouse_dy) += edx;
         if ((ecx | edx) != 0)

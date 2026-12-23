@@ -460,6 +460,9 @@ void key_m_toggle_render_mode(void)
     if (G16(VA_g_render_mode) >= 2)
         G16(VA_g_render_mode) = 0;               /* wrap: 0<->1 only */
     apply_render_mode();         /* 0x14506 (verified) -> g_flat_shading_flag */
+#ifdef ROTH_STANDALONE
+    key_flush_texture_cache();   /* 3.983 0x14598: textures are loaded differently in each mode */
+#endif
 }
 
 #ifndef ROTH_STANDALONE   /* both callsites route to direct lifted bodies image-free (das cache fetch) */
