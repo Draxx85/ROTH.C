@@ -17,6 +17,7 @@
 #include "engine.h"
 #include <string.h>
 #include "os_api.h"      /* os_dos_delete (dos_delete_file 0x41ad4 -> c2 contract) */
+#include "key_bindings.h"
 
 /* raw runtime-memory accessors (for values that are ALREADY host/rebased addresses) */
 #define R8(p)  (*(volatile uint8_t  *)(uintptr_t)(p))
@@ -741,6 +742,9 @@ void write_roth_ini(void)
         (uint32_t)G32(VA_g_vol_music) & 0xfff,        /* MusicVol   */
         (uint32_t)G32(VA_g_mouse_speed) & 0xfff);       /* MouseSpeed */
 #undef FC_ONOFF
+#ifdef ROTH_STANDALONE
+    len += key_bindings_format((char *)sbuf + len, game_sprintf);        /* 3.983 Key* and Gamma lines */
+#endif
     fc_build_path((uint32_t)(uintptr_t)pathbuf,
                   (uint32_t)GADDR(VA_g_dir_gdv + 0x50), (uint32_t)GADDR(VA_g_message_box_state + 0x38));          /* build ROTH.INI path */
     uint32_t h = dos_open_file((uint32_t)(uintptr_t)pathbuf, 1);         /* dos_open_file(write) (C2) */
@@ -760,9 +764,19 @@ void read_roth_ini(void)
     uint8_t sbuf[0x800];
     fc_build_path((uint32_t)(uintptr_t)pathbuf,
                   (uint32_t)GADDR(VA_g_dir_gdv + 0x50), (uint32_t)GADDR(VA_g_message_box_state + 0x38));          /* build ROTH.INI path */
-    uint32_t r = parse_config_keywords(pathbuf, (uint8_t *)(uintptr_t)GADDR(VA_g_heap_free_list + 0x9b3), sbuf, 0x800);
+#ifdef ROTH_STANDALONE
+    /* 3.983 template: the 3.925 fields at the same offsets, then the Key* and Gamma fields. */
+    key_bindings_reset();
+    uint8_t *tmpl = (uint8_t *)(uintptr_t)g_roth_ini_template;
+#else
+    uint8_t *tmpl = (uint8_t *)(uintptr_t)GADDR(VA_g_heap_free_list + 0x9b3);
+#endif
+    uint32_t r = parse_config_keywords(pathbuf, tmpl, sbuf, 0x800);
     if (r == 0) return;
     uint8_t *p = (uint8_t *)(uintptr_t)r;
+#ifdef ROTH_STANDALONE
+    key_bindings_load(p);
+#endif
 
     G16(VA_g_vol_soundfx) = 0; G32(VA_g_vol_soundfx) += R16((uintptr_t)(p + 0x16));   /* SoundFXVol */
     G16(VA_g_vol_speech) = 0; G32(VA_g_vol_speech) += R16((uintptr_t)(p + 0x18));   /* SpeechVol  */

@@ -17,6 +17,7 @@
  *   scancode->ASCII translate table @ 0x7082e: 3-byte entries {u8 sc, u8 ch, u8 shifted}, 0xff-term
  */
 #include "common.h"
+#include "key_bindings.h"
 
 /* ===================== A. keyboard ISR + scancode ring ===================== */
 
@@ -208,7 +209,24 @@ static void in_if_key_handler(uint32_t canon)
 void dispatch_held_key_actions(void)
 {
     clear_819c0_bits();                        /* call 0x1c5c8 [L] */
+#ifdef ROTH_STANDALONE
+    /* 3.983 0x129f6: the eight configurable movement keys, in binding order. */
+    static void (*const actions[KEYBIND_HELD_COUNT])(void) = {
+        move_input_forward, move_input_backward, turn_input_left, turn_input_right,
+        move_input_strafe_left, move_input_strafe_right, key_a_jump, key_z_crouch
+    };
+    for (int i = 0; i < KEYBIND_HELD_COUNT; i++) {
+        if (g_key_bindings[i] == 0 || keybit_mask_for((uint8_t)g_key_bindings[i])) continue;
+        G32(VA_g_console_input_numeric_only + 0x4) = 0;
+        actions[i]();
+    }
+#endif
     for (uint32_t e = 0x707f1; ; e += 5) {            /* mov ebx,0x707f1 */
+#ifdef ROTH_STANDALONE
+        /* entries 0-5 and 10-11 are the fixed movement keys replaced above; 6-9 are look keys */
+        uint32_t n = (e - 0x707f1) / 5;
+        if (n < 6 || n == 10 || n == 11) continue;
+#endif
         uint8_t al = G8(e);
         if (al == 0) return;                          /* or al,al; je done */
         if (!keybit_mask_for(al)) {            /* call 0x12976; je skip (ZF => not held) */
@@ -393,6 +411,15 @@ void keymap_dispatch(void)
     for (;;) {
         uint8_t al = input_ring_dequeue();     /* call 0x1299a; je done */
         if (al == 0) return;                          /* ring empty */
+#ifdef ROTH_STANDALONE
+        if (g_key_bindings[KEYBIND_FIRE] != 0 &&      /* 3.983 0x145ce: fire key before the table */
+            al == (uint8_t)g_key_bindings[KEYBIND_FIRE]) {
+            key_fire_weapon();
+            G32(VA_g_console_input_numeric_only + 0x4) = 0;
+            continue;
+        }
+        if (key_bindings_hides_shortcut(al)) return;  /* no 3.983 entry: same as an unmatched key */
+#endif
         uint32_t e = 0x7093d;                         /* mov ebx,0x7093d */
         for (;;) {
             if (G8(e) == 0) return;                   /* table end: unmatched key exits */
