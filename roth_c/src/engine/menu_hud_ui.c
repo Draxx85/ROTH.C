@@ -1216,6 +1216,13 @@ uint32_t show_fullscreen_image(uint32_t p1)
     G32(VA_g_cutscene_image_handle + 0xa0) = G32(VA_g_mouse_y);
     G8(VA_g_player_movement_enabled) = 4;
     G32(VA_g_cutscene_image_handle) = 0;
+#ifdef ROTH_STANDALONE
+    /* 3.983 0x212cc: black behind an image that does not fill the screen */
+    mem_fill((void *)(uintptr_t)(uint32_t)G32(VA_g_framebuffer_ptr), 0,
+             (uint32_t)G32(VA_g_screen_pitch) * (uint32_t)G32(VA_g_screen_height));
+    add_dirty_rect(0, 0, (uint32_t)G32(VA_g_screen_pitch) - 1, (uint32_t)G32(VA_g_screen_height) - 1);
+    flush_dirty_rects();
+#endif
     if (load_and_center_fullscreen_image(p1) != 0) {
         flush_dirty_rects();
         mh_bridge_eax(0x2e1e8, 3);          /* flip_video_page(3) */

@@ -431,6 +431,9 @@ void activate_weapon_item(uint32_t eax, uint32_t edx)
 {
     uint32_t ecx = eax;                                      /* item record */
     uint32_t idx = edx;                                      /* dbase index (arg2) */
+#ifdef ROTH_STANDALONE
+    G32(VA_g_weapon_fire_lock) = 0;                          /* 3.983 0x183e7 */
+#endif
     if (ecx == 0) idx = (uint32_t)G32(VA_g_selected_item_primary + 0x10);              /* test ecx,ecx; jne -> else [0x81054] */
     G32(VA_g_active_weapon_ptr) = (int32_t)GADDR(VA_g_active_weapon_attrs);                  /* g_active_weapon_ptr = &attrs (reloc ptr) */
     G32(VA_g_selected_item_secondary) = (int32_t)ecx;
@@ -1259,9 +1262,14 @@ uint32_t render_weapon_view(uint32_t eax_arg)
         uint32_t rem = (uint32_t)R(0x2c) - scaled;
         if (rem != 0)
             rwv_blit_rows(rwv_resolve((uint32_t)R(0x20)), scratch, 0, dest, rem, (uint32_t)R(0x38), stride);
-        dest += scaled;   /* (mirror of A; the original advances by [ebp-0x430]=scaled before the 2nd) */
+#ifdef ROTH_STANDALONE
+        uint32_t skip = rem;      /* 3.983 0x23044: the filled part starts where the empty part ends */
+#else
+        uint32_t skip = scaled;   /* (mirror of A; the original advances by [ebp-0x430]=scaled before the 2nd) */
+#endif
+        dest += skip;
         if (scaled != 0)
-            rwv_blit_rows(rwv_resolve((uint32_t)R(0x1c)), scratch, scaled, dest, scaled, (uint32_t)R(0x38), stride);
+            rwv_blit_rows(rwv_resolve((uint32_t)R(0x1c)), scratch, skip, dest, scaled, (uint32_t)R(0x38), stride);
     } else if (mode == 0) {
         if ((int32_t)arg1 <= 0) {
             /* Phase D (0x23408): scroll/wrap one element via [0x83d7c] */

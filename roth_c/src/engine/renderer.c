@@ -9581,6 +9581,9 @@ uint32_t render_world_scene(uint32_t eax, uint32_t edx, uint32_t ebx_dead,
         #define ESC8(o)  (*(volatile uint8_t  *)(uintptr_t)(esb + (uint16_t)(o)))
         #define ESC16(o) (*(volatile uint16_t *)(uintptr_t)(esb + (uint16_t)(o)))
         uint32_t si = (uint16_t)G16(VA_g_subpass_surfrec_ref + 0x2);               /* 0x28d58 */
+#ifdef ROTH_STANDALONE
+        if (si != 0)                                        /* 3.983 0x28c8f: no surface record, nothing to read */
+#endif
         G16(VA_g_subpass_reflect_param_b) = ESC16(si + 0x14);                    /* 0x28d5f/0x28d65 */
         if (G8(VA_g_world_render_subpass_kind + 0x1) == 3) {                             /* 0x28d6b: jne 0x28d97 */
             uint32_t si2 = (uint16_t)G16(VA_g_subpass_surfrec_ref);          /* 0x28d74 */
@@ -9595,6 +9598,11 @@ uint32_t render_world_scene(uint32_t eax, uint32_t edx, uint32_t ebx_dead,
     }
 
 after_render:
+#ifdef ROTH_STANDALONE
+    /* 3.983 0x28ccc: an object hit without an object is no hit (the cursor code reads the object) */
+    if (G8(VA_g_world_render_subpass_kind + 0x1) == 4 && G32(VA_g_subpass_surfrec_ref + 0x6) == 0)
+        G8(VA_g_world_render_subpass_kind + 0x1) = 0;
+#endif
     if (G16(VA_g_subpass_patch_gate) != 0)                                  /* 0x28d97: cmp [0x90bfe],0; je 0x28da6 */
         setup_surface_render_constants();           /* 0x28da1: call 0x2abfb (NATIVE; was call_asm bridge) */
     G32(VA_g_span_src_wrap_reoffset + 0x28) = saved_909a4;                             /* 0x28da6: pop eax; mov [0x909a4],eax */

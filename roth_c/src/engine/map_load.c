@@ -202,7 +202,11 @@ void init_movement_tuning_from_first_map(uint8_t *gs)
     G32(VA_g_view_floor_clearance) = 0;
     G16(VA_g_player_y) = *(uint16_t *)(gs + off + 4);
     G16(VA_g_player_angle) = *(uint16_t *)(gs + off + 6);
+#ifdef ROTH_STANDALONE
+    G16(VA_g_move_speed_immediate) = 5;                     /* 3.983 0x2f7be: same slowing-down rate in every map */
+#else
     G16(VA_g_move_speed_immediate) = *(uint16_t *)(gs + off + 8);              /* NOTE: obj1 (code-region) word */
+#endif
     { uint32_t v = ((uint32_t)*(uint16_t *)(gs + off + 0xa) * 2u) & 0xffffu;
       G32(VA_g_player_height + 0x4) = (int32_t)v; G16(VA_g_player_height) = (uint16_t)v; G16(VA_g_player_height + 0x2) = (uint16_t)v; }
     G16(VA_g_max_climb) = (uint16_t)(((uint32_t)*(uint16_t *)(gs + off + 0xc) * 2u + 1u) & 0xffffu);
@@ -935,6 +939,9 @@ void release_raw_state_and_setup_sfx(void)
 void unload_map_geometry(void)
 {
     G16(VA_g_player_sector) = 0;
+#ifdef ROTH_STANDALONE
+    flush_object_das_handles();                             /* 3.983 0x2f411: drop the old map's sounds */
+#endif
     uint16_t s;
     s = (uint16_t)G16(VA_g_geometry_selector); G16(VA_g_geometry_selector) = 0; if (s) os_dpmi_free_descriptor(s);   /* was ml_bridge(0x2f772): free_dpmi_selector (int31 0001), 0-guard preserved */
     s = (uint16_t)G16(VA_g_geometry_selector + 0x4); G16(VA_g_geometry_selector + 0x4) = 0; if (s) os_dpmi_free_descriptor(s);   /* was ml_bridge(0x2f772): free_dpmi_selector (int31 0001), 0-guard preserved */

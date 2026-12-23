@@ -763,9 +763,13 @@ void game_play_loop(void)
     gc_call(&r, 0x1792c);                          /* gameplay_frame_step */
     gc_call(&r, 0x1c57e);                          /* reset_inventory */
     gc_call(&r, 0x1db5e);                          /* finish_dialogue_record_eval */
+#ifdef ROTH_STANDALONE
+    r.ebx = 2;                                     /* 3.983 does the next two steps once a game starts or is loaded */
+#else
     gc_call(&r, 0x1818d);                          /* restore_active_held_item */
     r.eax = GADDR(VA_g_help_overlay_enabled + 0x4); r.edx = (uint32_t)G32(VA_g_selected_item_primary + 0x10); r.ebx = 2;
     gc_call(&r, 0x1e2bd);                          /* build_entity_def_by_id(&0x7fe3c, [0x81054], 2) */
+#endif
     if (G32(VA_g_help_overlay_enabled + 0xc) == 0) G32(VA_g_help_overlay_enabled + 0xc) = 0x800;
     r.eax = (uint32_t)G32(VA_g_help_overlay_enabled + 0xc);
     G32(VA_g_value_reduction_factor) = 0;
@@ -832,6 +836,10 @@ L17b72:
     gc_call(&r, 0x1dc73);                          /* eval_dialogue_record_by_id(3) */
     gc_call(&r, 0x1db5e);                          /* finish_dialogue_record_eval */
     gc_call(&r, 0x1818d);                          /* restore_active_held_item */
+#ifdef ROTH_STANDALONE                             /* 3.983 0x17ac2 */
+    r.eax = GADDR(VA_g_help_overlay_enabled + 0x4); r.edx = (uint32_t)G32(VA_g_selected_item_primary + 0x10);
+    gc_call(&r, 0x1e2bd);                          /* build_entity_def_by_id: the player's definition */
+#endif
     if (G32(VA_g_help_overlay_enabled + 0xc) == 0) G32(VA_g_help_overlay_enabled + 0xc) = 0x800;
     r.eax = (uint32_t)G32(VA_g_help_overlay_enabled + 0xc); r.edx = 0;
     G32(VA_g_player_health) = (int32_t)r.eax;                 /* g_player_health */
@@ -841,7 +849,14 @@ L17b72:
     goto L17be6;
 L17be1:
     gc_call(&r, 0x1818d);                          /* restore_active_held_item */
+#ifdef ROTH_STANDALONE                             /* 3.983 0x17b13 */
+    r.eax = GADDR(VA_g_help_overlay_enabled + 0x4); r.edx = (uint32_t)G32(VA_g_selected_item_primary + 0x10);
+    gc_call(&r, 0x1e2bd);                          /* build_entity_def_by_id: the player's definition */
+#endif
 L17be6:
+#ifdef ROTH_STANDALONE
+    G8(VA_g_render_sector_walk_mode + 0x7) = 1;                               /* 3.983 0x17b36: after a load too */
+#endif
     G32(VA_g_active_weapon_ammo_cap + 0x8) = 1;
     G16(VA_g_screen_resolution_index + 0x8) = 0;
     gc_call(&r, 0x17317);                          /* repaint_hud_and_present */
