@@ -1166,7 +1166,7 @@ shutdown:                                          /* 0x102ab — teardown chain
         uint32_t code = (uint16_t)G16(VA_g_roth_error_code);
         if (code != 0 && G16(VA_g_player_movement_enabled + 0xe) == 0) {
             char line[0x80];
-            roth_sprintf(line, "\nError\t: %s\n$", code == 0xf ? "Unable to locate ICONS.ALL on CD-Disk1"
+            roth_sprintf(line, "\nError\t: %s\n$", code == 0xf ? "ICONS.ALL was not found in the game folder"
                                                           : (const char *)(uintptr_t)(r.eax + OBJ_DELTA));
             os_dos_print_string((uint32_t)(uintptr_t)line);
         }

@@ -69,12 +69,12 @@ static const struct { uint8_t scancode; const char *name; } k_key_names[] = {
     { 0x16, "U" }, { 0x18, "O" }, { 0x19, "P" }, { 0x1e, "A" }, { 0x1f, "S" }, { 0x20, "D" },
     { 0x21, "F" }, { 0x22, "G" }, { 0x24, "J" }, { 0x25, "K" }, { 0x26, "L" }, { 0x2c, "Z" },
     { 0x2d, "X" }, { 0x30, "B" }, { 0x31, "N" }, { 0x32, "M" }, { 0x1a, "[" }, { 0x1b, "]" },
-    { 0x34, "Dot" }, { 0x2b, "Hash" }, { 0x33, "Comma" }, { 0x35, "Fwd-Slash" }, { 0x28, "@" },
-    { 0x0c, "Minus" }, { 0x0d, "Plus" }, { 0x56, "Back-Slash" }, { 0x27, "Colon" },
-    { 0x39, "Space" }, { 0x53, "Del" }, { 0x0e, "BackSpace" }, { 0x4b, "Crsr-Left" },
-    { 0x4d, "Crsr-Right" }, { 0x48, "Crsr-Up" }, { 0x50, "Crsr-Down" }, { 0x1c, "Return" },
-    { 0x1d, "Ctrl" }, { 0x45, "NumLock" }, { 0x37, "Pad-star" }, { 0x4a, "Pad-minus" },
-    { 0x4e, "Pad-plus" }, { 0x52, "Insert" }, { 0x3a, "CapsLock" }, { 0x0f, "Tab" },
+    { 0x34, "." }, { 0x2b, "#" }, { 0x33, "," }, { 0x35, "/" }, { 0x28, "'" },
+    { 0x0c, "-" }, { 0x0d, "=" }, { 0x56, "\\" }, { 0x27, ";" },
+    { 0x39, "Space" }, { 0x53, "Delete" }, { 0x0e, "Backspace" }, { 0x4b, "Left arrow" },
+    { 0x4d, "Right arrow" }, { 0x48, "Up arrow" }, { 0x50, "Down arrow" }, { 0x1c, "Enter" },
+    { 0x1d, "Ctrl" }, { 0x45, "Num Lock" }, { 0x37, "Keypad *" }, { 0x4a, "Keypad -" },
+    { 0x4e, "Keypad +" }, { 0x52, "Insert" }, { 0x3a, "Caps Lock" }, { 0x0f, "Tab" },
 };
 
 const char *key_binding_name(uint32_t scancode)
