@@ -1,6 +1,7 @@
 /* C reimplementations of original ROTH functions, verified byte-equivalent
  * against the originals by oracle.c. Each is a candidate "lift". */
 #include "common.h"   /* GADDR + G8/G16/G32 + shared lift machinery (was inline here) */
+#include "view_tables.h"
 #include <string.h>
 
 /* int3 suspend/resume hooks: NULL in the oracle (no live-swap), set by the host's lift_install. */
@@ -3522,8 +3523,8 @@ do_setup:
         count = (uint16_t)((uint16_t)G16(VA_g_view_offset_y + 0x16) - (mY - 1u));
         Yc = mY;
     }
-    uint32_t esi_l = (uint32_t)GADDR(VA_g_scanline_dest_offset_table + Yc * 4u);  /* dest-offset table @ Y */
-    uint32_t ebx_l = (uint32_t)GADDR(VA_g_floorceil_span_records + Yc * 0x18u);/* span-record table @ Y */
+    uint32_t esi_l = (uint32_t)GADDR(VT_ROW_OFFSETS + Yc * 4u);  /* dest-offset table @ Y */
+    uint32_t ebx_l = (uint32_t)GADDR(VT_SPAN_RECORDS + Yc * 0x18u);/* span-record table @ Y */
 
     /* ---- per-scanline span loop (0x39bd2 .. loop tail 0x39e52) ---- */
     g_os_dbg_guard_setup = (uint32_t)G32(VA_g_sprite_column_loop_guard);    /* DEBUG: 0x8a370 just before the loop */
@@ -3541,7 +3542,7 @@ do_setup:
          * bookkeeping (setup walk, guard subtract, remaining) still runs so visible spans stay
          * byte-identical. Bound = LIVE height (0x8549c), not table capacity: Mode-X leaves rows
          * height..479 STALE from the previous mode. */
-        uint32_t row_ = (uint32_t)(esi_l - (uint32_t)GADDR(VA_g_scanline_dest_offset_table)) >> 2;
+        uint32_t row_ = (uint32_t)(esi_l - (uint32_t)GADDR(VT_ROW_OFFSETS)) >> 2;
         int y_vis_ = row_ < (uint32_t)G32(VA_g_screen_pitch + 0x4);
 #endif
         span_dispatch_t d = sprite_span_setup_39bd2(&esi_l, &ebx_l, persp_dividend, tex_divU, tex_divU2);
@@ -4187,10 +4188,10 @@ int rasterize_floorceil_polygon(uint32_t esi_geom, uint16_t gs_sel, uint16_t es_
          * the surface isn't culled (view-bound / bbox projection) is under separate investigation. */
         {
             int16_t ylo = Y1 < Y2 ? Y1 : Y2, yhi = Y1 < Y2 ? Y2 : Y1;
-            if (ylo < 0 || yhi > 641) continue;
+            if (ylo < 0 || yhi >= VIEW_SPAN_RECORDS) continue;
         }
 #endif
-        uint32_t edi = 0x8cd0cu + OBJ_DELTA + (uint32_t)(uint16_t)Y1 * 0x18u;
+        uint32_t edi = VT_SPAN_RECORDS + OBJ_DELTA + (uint32_t)(uint16_t)Y1 * 0x18u;
         int32_t  height, ebp_stride;
 
         if (Y1 > Y2) {                                  /* descending edge -> left column, edi-- */
@@ -4370,7 +4371,7 @@ int compute_wall_column_source_offset(uint32_t edi_in,
             G16(VA_g_span_src_wrap_base + 0x8) = (uint16_t)bp; edx += (uint16_t)bp; clampedU = v6e;
         }
         G8(VA_g_span_draw_mode_flags + 0x2) = (uint8_t)clampedU;
-        edi += G32(VA_g_scanline_dest_offset_table + (uint32_t)(uint16_t)clampedU * 4u);
+        edi += G32(VT_ROW_OFFSETS + (uint32_t)(uint16_t)clampedU * 4u);
         int32_t rc = rc0 - (int32_t)edx;                         /* mov ebx,ecx; sub ecx,edx */
         if (rc <= 0) return 1;                                   /* jle -> stc; ret (skip) */
         ecx = (uint32_t)rc;
@@ -4402,7 +4403,7 @@ int compute_wall_column_source_offset(uint32_t edi_in,
         if (rc < 0) return 1;                                    /* jl -> stc; ret */
         rc++;
         ecx = (uint32_t)rc;
-        if ((uint16_t)rc != 0) edi += G32(VA_g_scanline_dest_offset_table + (uint32_t)(uint16_t)clampedU * 4u);
+        if ((uint16_t)rc != 0) edi += G32(VT_ROW_OFFSETS + (uint32_t)(uint16_t)clampedU * 4u);
     }
     *o_esi = esi; *o_edi = edi; *o_ecx = ecx; *o_edx = edx; *o_eax = eax;
     return 0;
@@ -4730,7 +4731,7 @@ static void wd_column(uint32_t edi0, uint16_t es_sel, uint16_t fs_sel, uint16_t 
     rc++;
     uint32_t ecx = (uint32_t)rc, esi = 0, eax = 0, edx = 0;
     G8(VA_g_span_draw_mode_flags + 0x2) = (uint8_t)Uint;
-    uint32_t edi = edi0 + G32(VA_g_scanline_dest_offset_table + (uint32_t)(uint16_t)Uint * 4u);   /* add edi,[ebx*4+0x854a8] */
+    uint32_t edi = edi0 + G32(VT_ROW_OFFSETS + (uint32_t)(uint16_t)Uint * 4u);   /* add edi,[ebx*4+0x854a8] */
     if (G8(VA_g_world_surface_draw_flags) & 8) {                                   /* perspective source/step/shade */
         uint32_t a  = (uint32_t)G32(VA_g_span_texV_accum + 0x18) / (uint32_t)G32(VA_g_span_texV_accum + 0x10);  /* eax=8a308/8a300, x86 `div` UNSIGNED */
         uint16_t ax = (uint16_t)((uint16_t)a + (uint16_t)G16(VA_g_span_texV_accum + 0x4));
@@ -5466,7 +5467,7 @@ uint32_t render_parallax_sky_columns(uint32_t edi, uint32_t ecx, uint32_t esi, u
 
             e  = edi;                                              /* push edi */
             al = 0;
-            {   uint8_t bl = G8(VA_g_render_column_source_table + colidx);                 /* mov bl,[ebx+0x8c484] */
+            {   uint8_t bl = G8(VT_COLUMN_ANGLES + colidx);                 /* mov bl,[ebx+0x8c484] */
                 bx = (uint16_t)((colidx & 0xff00) | bl);
                 bx = (uint16_t)(bx - fC);                          /* sub bx,[ebp+0xc] */
                 bx = (uint16_t)((bx & 0x00ff) | (((uint16_t)f12 & 0xff) << 8)); }  /* mov bh,[ebp+0x12] */
@@ -5539,7 +5540,7 @@ uint32_t render_parallax_sky_columns(uint32_t edi, uint32_t ecx, uint32_t esi, u
 
         e  = edi;                                                  /* push edi (working dest) */
         al = 0;
-        {   uint8_t bl = G8(VA_g_render_column_source_table + colidx);                     /* mov bl,[ebx+0x8c484] */
+        {   uint8_t bl = G8(VT_COLUMN_ANGLES + colidx);                     /* mov bl,[ebx+0x8c484] */
             bx = (uint16_t)((colidx & 0xff00) | bl);               /* (bh=colidx>>8) */
             bx = (uint16_t)(bx - fC);                              /* sub bx,[ebp+0xc] */
             bx = (uint16_t)((bx & 0x00ff) | (((uint16_t)f12 & 0xff) << 8)); }  /* mov bh,[ebp+0x12] */
@@ -11989,8 +11990,8 @@ void interpolate_projection_gaps(uint8_t *esi, uint8_t *edi, uint16_t cx_count)
  * count. */
 void build_projection_table(uint16_t mode, uint32_t ebp, const uint8_t *esi)
 {
-    uint8_t *lut = (uint8_t *)(uintptr_t)(0x8c484u + OBJ_DELTA);
-    uint8_t *src = (uint8_t *)(uintptr_t)(0x8c204u + OBJ_DELTA);
+    uint8_t *lut = (uint8_t *)GADDR(VT_COLUMN_ANGLES);
+    uint8_t *src = (uint8_t *)GADDR(VT_COLUMN_ANGLES_COPY);
     uint32_t n   = (uint32_t)G32(VA_g_screen_pitch);
 
     if (mode == 1) { memcpy(lut, src, (n >> 2) * 4); return; }           /* rep movsd (n/4 dwords) */
@@ -12940,8 +12941,8 @@ void draw_floorceil_surface(uint32_t esi, uint32_t gs_base, uint32_t fs_base,
     G32(VA_g_floorceil_accum_a) = 0; G32(VA_g_floorceil_accum_b) = 0; G32(VA_g_floorceil_accum_b + 0x4) = 0;
     uint32_t minY = (uint16_t)G16(VA_g_view_offset_y + 0x14), maxY = (uint16_t)G16(VA_g_view_offset_y + 0x16);
     int32_t  rc   = (int32_t)maxY - (int32_t)minY;
-    uint32_t edi  = (uint32_t)G32(VA_g_scanline_dest_offset_table + minY * 4);        /* scanline base-offset table @ minY */
-    uint32_t rec_canon = 0x8cd0c + minY * 0x18;               /* per-Y span record array */
+    uint32_t edi  = (uint32_t)G32(VT_ROW_OFFSETS + minY * 4);        /* scanline base-offset table @ minY */
+    uint32_t rec_canon = VT_SPAN_RECORDS + minY * 0x18;               /* per-Y span record array */
     const int32_t fcrow = (int32_t)*(volatile uint32_t *)(uintptr_t)(0x3ac9bu + OBJ_DELTA);  /* SMC row stride */
 
     /* ---- per-row loop 0x3ab50 ---- */
@@ -13023,7 +13024,7 @@ void draw_floorceil_surface(uint32_t esi, uint32_t gs_base, uint32_t fs_base,
             /* twin of the draw_scaled_sprite_spans guard: rows at Y >= live screen height read
              * past the valid dest-offset rows (base read @minY, then fcrow strides). Y here =
              * minY + rows_done; skip the FILL only, keep the row walk byte-identical. */
-            && (minY + (uint32_t)((rec_canon - (0x8cd0cu + minY * 0x18u)) / 0x18u))
+            && (minY + (uint32_t)((rec_canon - (VT_SPAN_RECORDS + minY * 0x18u)) / 0x18u))
                < (uint32_t)G32(VA_g_screen_pitch + 0x4)
 #endif
             ) fc_dispatch(fill_key, edi_cur, pix, fill_ah, &cx);

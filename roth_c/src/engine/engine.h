@@ -1594,6 +1594,7 @@ void flush_dirty_rects(void);                                                   
 void mark_overlay_dirty_rects(void);                                                  /* 0x1f330 (register_dirty_rect + free_das_cache_handle) */
 void remap_builtin_palette_image(void);                                               /* 0x10d67 (remap glyph + blit_remapped_cursor_glyph) */
 /* C / D — mode set / resolution + framebuffer surfaces, IN-GAME live-swap (DPMI/VESA/DOS bridges). */
+void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h);                    /* standalone only: the last world view again, any size */
 void build_scanline_dest_offset_table(void);                                          /* 0x2fb49 (ORACLE; table + SMC patch) */
 void set_resolution_index_and_cycle_display(uint32_t idx);                            /* 0x147e6 */
 void set_resolution_index_and_cycle(uint32_t idx);                                    /* 0x147f4 */

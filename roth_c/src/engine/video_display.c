@@ -24,6 +24,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "common.h"
+#include "view_tables.h"
 
 /* ===================================================================================
  * A. Dirty-rect present pipeline
@@ -847,7 +848,7 @@ static void vd_bridge(uint32_t canon_va, regs_t *io)
  * (patch_span_mapper_pitch) + set the floor/ceil span value. ORACLE-ABLE (obj1 SMC + obj3 table). */
 void build_scanline_dest_offset_table(void)
 {
-    volatile int32_t *tbl = (volatile int32_t *)GADDR(VA_g_scanline_dest_offset_table);
+    volatile int32_t *tbl = (volatile int32_t *)GADDR(VT_ROW_OFFSETS);
     int32_t pitch  = G32(VA_g_screen_pitch);
     int32_t height = G32(VA_g_screen_pitch + 0x4);
     int32_t acc = 0;

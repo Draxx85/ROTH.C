@@ -27,6 +27,7 @@
 
 #include <string.h>
 #include "common.h"
+#include "view_tables.h"
 #include "os_api.h"      /* os_dpmi_free_descriptor (free_dpmi_selector 0x2f772 -> c2 contract) */
 
 extern uint32_t (*g_os_sel_base)(uint16_t);
@@ -48,7 +49,7 @@ uint32_t render_world_view(uint16_t es, uint16_t fs, uint16_t gs)
  * globals, seeds the projection scale into the record at [0x85274], then runs the per-frame ambient
  * animation / door tick / sound update / surface-const setup. Preserves EAX/ESI/ECX + segments
  * (push/pop). */
-void setup_frame_render_context(uint32_t eax_record)
+static void commit_view_record(uint32_t eax_record)
 {
     volatile uint8_t *rec = (volatile uint8_t *)(uintptr_t)eax_record;   /* esi = eax (raw ptr) */
     G32(VA_g_current_proc_tag + 0x128) = (int32_t)eax_record;                          /* [0x84ac4]=eax */
@@ -69,6 +70,11 @@ void setup_frame_render_context(uint32_t eax_record)
     eax >>= 7;                                                   /* sar eax,7 */
     G32(VA_g_subpass_persp_step + 0x4) = eax;
     *(volatile uint16_t *)(pr + 0x0c) = (uint16_t)((uint16_t)eax + (uint16_t)G16(VA_g_anim_clock + 0x2)); /* add ax,[0x8532c] */
+}
+
+void setup_frame_render_context(uint32_t eax_record)
+{
+    commit_view_record(eax_record);
 
     uint16_t bcc = (uint16_t)G16(VA_g_frame_tick_counter);
     G16(VA_g_anim_clock) = bcc;                                          /* [0x8532a]=[0x90bcc] */
@@ -328,6 +334,28 @@ void render_scene_body(void)
     }
 }
 
+/* the drawing part of render_world_view_pass (0x287fc on) */
+static void render_world_passes(void)
+{
+    render_scene_body();                           /* call 0x2885d */
+    uint16_t diff = (uint16_t)((uint16_t)G16(VA_g_render_height) - (uint16_t)G16(VA_g_render_viewport_height));
+    if (diff != 0) {                                     /* sub ax; je 0x28852 */
+        G8(VA_g_render_sector_walk_mode + 0x1) = (uint8_t)(G8(VA_g_render_sector_walk_mode + 0x1) - 1);        /* dec byte[0x853d4] */
+        uint16_t save_71ef6 = (uint16_t)G16(VA_g_init_stage_error_strings + 0x126);    /* push [0x71ef6] */
+        uint16_t bx = (uint16_t)G16(VA_g_render_viewport_height);            /* push [0x90bf4]; bx=[0x90bf4] */
+        uint16_t save_90bf4 = bx;
+        G16(VA_g_init_stage_error_strings + 0x126) = (uint16_t)(G16(VA_g_init_stage_error_strings + 0x126) - bx);    /* sub [0x71ef6],bx */
+        G16(VA_g_span_src_wrap_reoffset + 0x16) = (uint16_t)(G16(VA_g_span_src_wrap_reoffset + 0x16) - bx);    /* sub [0x90992],bx */
+        uint16_t axv = (uint16_t)(G16(VA_g_init_stage_error_strings + 0x11e) - bx);   /* ax=[0x71eee]-bx */
+        G16(VA_g_reflection_view_list + 0x84) = bx;                               /* [0x853c8]=bx */
+        set_909a4_save_old_to_852f2(axv);        /* call 0x2acfc */
+        render_split_viewport_lower();           /* call 0x288fb */
+        (void)signext_852f2_to_909a4();          /* call 0x2ad14 */
+        G16(VA_g_render_viewport_height) = save_90bf4;                       /* pop -> [0x90bf4] */
+        G16(VA_g_init_stage_error_strings + 0x126) = save_71ef6;                       /* pop -> [0x71ef6] */
+    }
+}
+
 /* ================= render_world_view_pass (0x287b6) — the per-frame render entry ================= */
 /* EAX = frame-context record. Runs setup_frame_render_context, the optional overlay callback
  * [0x8495c], render_scene_body, then (if the split-viewport height differs) the lower split pass. */
@@ -354,25 +382,95 @@ void render_world_view_pass(uint32_t eax_record)
     }
     if (G16(VA_g_subpass_patch_gate) == 0)                                /* cmp word[0x90bfe],0; jne 0x287ed */
         G8(VA_g_render_sector_walk_mode + 0x1) = (uint8_t)(G8(VA_g_render_sector_walk_mode + 0x1) + 1);        /* inc byte[0x853d4] */
-    render_scene_body();                           /* call 0x2885d */
-    uint16_t diff = (uint16_t)((uint16_t)G16(VA_g_render_height) - (uint16_t)G16(VA_g_render_viewport_height));
-    if (diff != 0) {                                     /* sub ax; je 0x28852 */
-        G8(VA_g_render_sector_walk_mode + 0x1) = (uint8_t)(G8(VA_g_render_sector_walk_mode + 0x1) - 1);        /* dec byte[0x853d4] */
-        uint16_t save_71ef6 = (uint16_t)G16(VA_g_init_stage_error_strings + 0x126);    /* push [0x71ef6] */
-        uint16_t bx = (uint16_t)G16(VA_g_render_viewport_height);            /* push [0x90bf4]; bx=[0x90bf4] */
-        uint16_t save_90bf4 = bx;
-        G16(VA_g_init_stage_error_strings + 0x126) = (uint16_t)(G16(VA_g_init_stage_error_strings + 0x126) - bx);    /* sub [0x71ef6],bx */
-        G16(VA_g_span_src_wrap_reoffset + 0x16) = (uint16_t)(G16(VA_g_span_src_wrap_reoffset + 0x16) - bx);    /* sub [0x90992],bx */
-        uint16_t axv = (uint16_t)(G16(VA_g_init_stage_error_strings + 0x11e) - bx);   /* ax=[0x71eee]-bx */
-        G16(VA_g_reflection_view_list + 0x84) = bx;                               /* [0x853c8]=bx */
-        set_909a4_save_old_to_852f2(axv);        /* call 0x2acfc */
-        render_split_viewport_lower();           /* call 0x288fb */
-        (void)signext_852f2_to_909a4();          /* call 0x2ad14 */
-        G16(VA_g_render_viewport_height) = save_90bf4;                       /* pop -> [0x90bf4] */
-        G16(VA_g_init_stage_error_strings + 0x126) = save_71ef6;                       /* pop -> [0x71ef6] */
-    }
+    render_world_passes();
     G32(VA_g_current_decoded_frame + 0x14) = 0;                                    /* mov dword[0x84958],0 */
 }
+
+#ifdef ROTH_STANDALONE
+uint32_t g_view_row_offsets[VIEW_MAX_H];
+uint32_t g_view_span_records[VIEW_SPAN_RECORDS * 6];
+uint8_t  g_view_column_angles[VIEW_MAX_W + 8];
+uint8_t  g_view_column_angles_copy[VIEW_MAX_W];
+
+static void configure_view(void)
+{
+    uint16_t light_tick = (uint16_t)G16(VA_g_frame_tick_counter + 0x4);   /* configure_render_viewport restarts the light flicker */
+    build_scanline_dest_offset_table();
+    G8(VA_g_collision_sector_stack + 0x3e) = 1;               /* do not blank the screen */
+    G16(VA_g_render_viewport_reconfig) = 0;                   /* rebuild the column table */
+    configure_render_viewport();
+    G16(VA_g_frame_tick_counter + 0x4) = light_tick;
+}
+
+/* Draw the view of the last render_world_view_pass again, into dst (w x h bytes, w a multiple of 8).
+ * No time passes: animations, doors and sounds stay as they are. The game's own view is set up again
+ * afterwards. */
+void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h)
+{
+    static const uint32_t k_view[] = {
+        VA_g_screen_pitch, VA_g_screen_pitch + 4, VA_g_screen_height, VA_g_screen_height + 4,
+        VA_g_framebuffer_ptr, VA_g_view_x, VA_g_view_y, VA_g_view_w, VA_g_view_h, VA_g_video_linear_flag,
+        VA_g_map_das_fat_buffer + 0xc                         /* the last object drawn: the mouse code can still see it */
+    };
+    int32_t saved[sizeof k_view / sizeof k_view[0]];
+    if (G16(VA_g_init_stage_error_strings + 0x118) == 0 || G16(VA_g_init_stage_error_strings + 0x11a) == 0)
+        return;                                                /* no view set up yet */
+    if (w > VIEW_MAX_W || h > VIEW_MAX_H || (w & 7) != 0)
+        return;
+    for (uint32_t i = 0; i < sizeof k_view / sizeof k_view[0]; i++)
+        saved[i] = G32(k_view[i]);
+    uint8_t scale_flags = G8(VA_g_view_scale_flags), doubling = G8(VA_g_hires_line_doubling_flag);
+    uint32_t record = (uint32_t)G32(VA_g_current_proc_tag + 0x128);
+    int halves = G16(VA_g_subpass_patch_gate) != 0;            /* the 400-line modes draw two halves, which rounds the light on walls */
+    uint16_t light_x = (uint16_t)G16(VA_g_init_stage_error_strings + 0x124), light_y = (uint16_t)G16(VA_g_init_stage_error_strings + 0x126);
+    uint16_t old_center_x = (uint16_t)G16(VA_g_view_center_x), old_center_y = (uint16_t)G16(VA_g_view_center_y);
+    int32_t old_focal_x = (uint16_t)G16(VA_g_init_stage_error_strings + 0x118), old_focal_y = (uint16_t)G16(VA_g_init_stage_error_strings + 0x11a);
+    uint32_t old_w = (uint32_t)G32(VA_g_screen_pitch), old_h = (uint32_t)G32(VA_g_screen_pitch + 4);
+
+    G32(VA_g_view_x) = (int32_t)((uint32_t)G32(VA_g_view_x) * w / old_w);
+    G32(VA_g_view_w) = (int32_t)((uint32_t)G32(VA_g_view_w) * w / old_w);
+    G32(VA_g_view_y) = (int32_t)((uint32_t)G32(VA_g_view_y) * h / old_h);
+    G32(VA_g_view_h) = (int32_t)((uint32_t)G32(VA_g_view_h) * h / old_h);
+    G32(VA_g_screen_pitch) = (int32_t)w;
+    G32(VA_g_screen_pitch + 4) = (int32_t)h;
+    G32(VA_g_screen_height + 4) = (int32_t)((uint64_t)(uint32_t)G32(VA_g_screen_height + 4) * h * old_w / ((uint64_t)w * old_h));   /* pixel shape */
+    G32(VA_g_framebuffer_ptr) = (int32_t)(uintptr_t)dst;
+    G32(VA_g_video_linear_flag) = 1;
+    G8(VA_g_view_scale_flags) = 0;
+    G8(VA_g_hires_line_doubling_flag) = 0;
+    configure_view();
+    if (halves) {
+        G16(VA_g_render_viewport_height) = (uint16_t)(G16(VA_g_render_height) >> 1);
+        G16(VA_g_subpass_patch_gate) = 1;
+        setup_render_projection_scale();
+    }
+
+    /* the light: its offset from the middle of the view grows with the view */
+    int32_t light_dx = (int16_t)(light_x - old_center_x), light_dy = (int16_t)(light_y - old_center_y);
+    G16(VA_g_init_stage_error_strings + 0x124) = (uint16_t)((uint16_t)G16(VA_g_view_center_x) + light_dx * (int32_t)(uint16_t)G16(VA_g_init_stage_error_strings + 0x118) / old_focal_x);
+    G16(VA_g_init_stage_error_strings + 0x126) = (uint16_t)((uint16_t)G16(VA_g_view_center_y) + light_dy * (int32_t)(uint16_t)G16(VA_g_init_stage_error_strings + 0x11a) / old_focal_y);
+
+    volatile uint16_t *center_y = (volatile uint16_t *)(uintptr_t)(record + 0x16);   /* set by the player tick */
+    uint16_t saved_center_y = *center_y;
+    *center_y = (uint16_t)G16(VA_g_view_center_y);
+    G8(VA_g_render_sector_walk_mode + 0x1) = halves ? 0 : 1;
+    commit_view_record(record);
+    G16(VA_g_floor_tex_caps + 0x42) = 0;
+    setup_surface_render_constants();
+    render_world_passes();
+    *center_y = saved_center_y;
+
+    for (uint32_t i = 0; i < sizeof k_view / sizeof k_view[0]; i++)
+        G32(k_view[i]) = saved[i];
+    G8(VA_g_view_scale_flags) = scale_flags;
+    G8(VA_g_hires_line_doubling_flag) = doubling;
+    configure_view();
+    G16(VA_g_init_stage_error_strings + 0x124) = light_x;
+    G16(VA_g_init_stage_error_strings + 0x126) = light_y;
+    commit_view_record(record);
+    setup_surface_render_constants();
+}
+#endif
 
 /* ================= select_surface_anim_frame (0x2b5ea) — pick + decode a surface's anim frame ================= */
 /* eax = anim-control record (raw ptr, [0x90a44]); esi = surface record (raw). Two flagged paths (the record's
