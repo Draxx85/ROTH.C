@@ -156,7 +156,7 @@ void sdl_window_settings(const char *game_dir, int fullscreen)
 
 /* The published frame as ARGB, and the large world under it. Returns the world texture, or NULL when the
  * frame stands alone. */
-static SDL_Texture *read_frame(SDL_Renderer *ren, uint32_t *rgb, int w, int h)
+static SDL_Texture *read_frame(SDL_Renderer *ren, uint32_t *rgb, int w, int h, int *core_w)
 {
     static uint8_t pixels[ROTH_FB_MAX], ui[ROTH_FB_MAX];
     static uint32_t argb[256], world_argb[256], world_seq;
@@ -181,6 +181,7 @@ static SDL_Texture *read_frame(SDL_Renderer *ren, uint32_t *rgb, int w, int h)
         rgb[i] = f && !ui[i] ? argb[pixels[i]] & 0xffffffu : argb[pixels[i]];
     if (!f)
         return NULL;
+    *core_w = f->core_w;
 
     if (!world || world_w != f->w || world_h != f->h) {
         SDL_DestroyTexture(world);
@@ -367,12 +368,12 @@ int sdl_present_run(int scale)
             cur_tex_w = w; cur_tex_h = h;
         }
 
-        int world_w, world_h;
-        sdl_view_world_size(ren, aw, ah, &world_w, &world_h);
-        hires_request(&world_w, &world_h);
-        SDL_Texture *world = read_frame(ren, rgb, w, h);
+        int world_w, world_core, world_h;
+        sdl_view_world_size(ren, aw, ah, &world_w, &world_core, &world_h);
+        hires_request(&world_w, &world_core, &world_h);
+        SDL_Texture *world = read_frame(ren, rgb, w, h, &world_core);
         SDL_UpdateTexture(tex, NULL, rgb, w * 4);
-        sdl_view_draw(ren, world, tex, aw, ah);
+        sdl_view_draw(ren, world, world_core, tex, aw, ah);
         if (shot_path && !shot_done && ++present_ct >= shot_at) {
             SDL_Surface *sh = SDL_RenderReadPixels(ren, NULL);
             if (sh && SDL_SaveBMP(sh, shot_path))

@@ -42,6 +42,7 @@ extern void (*g_os_resume_int3s)(void);
  * roth_unreachable/roth_sprintf in boot.c, host_flip_video_page in traps.c. */
 void roth_unreachable(uint32_t canon);               /* fail-loud: LOGE(canon) + abort() */
 void host_flip_video_page(uint32_t eax);              /* flip_video_page 0x2e1e8 host present */
+void host_world_view_greyed(const uint8_t *lut);        /* the view was turned grey under a panel (hires.c) */
 void host_world_view_drawn(void);                     /* the world of this frame is drawn, the UI is not yet (hires.c) */
 void host_blank_active_video_page(void);              /* blank_active_video_page 0x2e140 host body */
 int  roth_sprintf(char *dst, const char *fmt, ...);/* Watcom-faithful sprintf shim (0x27c53); returns chars written */

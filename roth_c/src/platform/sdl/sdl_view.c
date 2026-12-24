@@ -9,9 +9,9 @@
 
 struct sdl_view g_view;
 
-static const char *const k_shape_ini[VIEW_SHAPES] = { "4:3", "pixels", "stretch" };
+static const char *const k_shape_ini[VIEW_SHAPES] = { "wide", "4:3", "pixels", "stretch" };
 static const char *const k_shape_note[VIEW_SHAPES] = {
-    "Shape: 4:3 (original monitor)", "Shape: square pixels", "Shape: fill the window"
+    "Shape: wide", "Shape: 4:3 (original monitor)", "Shape: square pixels", "Shape: fill the window"
 };
 static const char *const k_filter_ini[VIEW_FILTERS] = { "sharp", "smooth", "pixels" };
 static const char *const k_filter_note[VIEW_FILTERS] = {
@@ -75,7 +75,7 @@ static void changed(const char *note)
     }
     fprintf(f, "; Window settings. Alt+Enter: full screen, F11: shape, Shift+F11: filter, Ctrl+F11: 3D world\n"
                "Fullscreen=%s   ; on, off\n"
-               "Shape=%s   ; 4:3, pixels, stretch\n"
+               "Shape=%s   ; wide, 4:3, pixels, stretch\n"
                "Filter=%s   ; sharp, smooth, pixels\n"
                "World=%s   ; high (window resolution), original\n",
             g_view.fullscreen ? "on" : "off", k_shape_ini[g_view.shape], k_filter_ini[g_view.filter],
@@ -130,7 +130,7 @@ SDL_FRect sdl_view_rect(int out_w, int out_h, int aspect_w, int aspect_h)
         return r;
     /* Every screen mode of the game filled a 4:3 monitor: 320x200 and 640x400 (16:10) as well as
      * the square-pixel ones. Other proportions are a bare movie frame, which keeps its own. */
-    if (g_view.shape == VIEW_SHAPE_4_3 &&
+    if (g_view.shape != VIEW_SHAPE_PIXELS &&
         aspect_w * 4 >= aspect_h * 5 && aspect_w * 10 <= aspect_h * 16) {
         aspect_w = 4;
         aspect_h = 3;
@@ -153,18 +153,19 @@ static SDL_ScaleMode scale_mode(void)
     }
 }
 
-void sdl_view_world_size(SDL_Renderer *ren, int aspect_w, int aspect_h, int *w, int *h)
+void sdl_view_world_size(SDL_Renderer *ren, int aspect_w, int aspect_h, int *w, int *core_w, int *h)
 {
     int out_w, out_h;
-    *w = *h = 0;
+    *w = *core_w = *h = 0;
     if (g_view.world != VIEW_WORLD_HIGH || !SDL_GetCurrentRenderOutputSize(ren, &out_w, &out_h))
         return;
     SDL_FRect r = sdl_view_rect(out_w, out_h, aspect_w, aspect_h);
-    *w = (int)r.w;
+    *core_w = (int)r.w;
+    *w = g_view.shape == VIEW_SHAPE_WIDE ? out_w : *core_w;
     *h = (int)r.h;
 }
 
-void sdl_view_draw(SDL_Renderer *ren, SDL_Texture *world, SDL_Texture *tex, int aspect_w, int aspect_h)
+void sdl_view_draw(SDL_Renderer *ren, SDL_Texture *world, int world_core, SDL_Texture *tex, int aspect_w, int aspect_h)
 {
     int out_w, out_h;
     SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
@@ -173,8 +174,11 @@ void sdl_view_draw(SDL_Renderer *ren, SDL_Texture *world, SDL_Texture *tex, int 
         return;
     SDL_FRect dst = sdl_view_rect(out_w, out_h, aspect_w, aspect_h);
     if (world) {
+        SDL_FRect all = dst;
+        all.w = dst.w * world->w / world_core;
+        all.x = dst.x - (all.w - dst.w) / 2;
         SDL_SetTextureScaleMode(world, SDL_SCALEMODE_LINEAR);     /* the same size or a few pixels off */
-        SDL_RenderTexture(ren, world, NULL, &dst);
+        SDL_RenderTexture(ren, world, NULL, &all);
     }
     SDL_SetTextureScaleMode(tex, scale_mode());
     SDL_RenderTexture(ren, tex, NULL, &dst);

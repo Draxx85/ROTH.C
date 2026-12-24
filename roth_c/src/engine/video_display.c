@@ -1204,4 +1204,7 @@ void grayscale_background_view(void)
         }
         row += (uint32_t)pitch;
     }
+#ifdef ROTH_STANDALONE
+    host_world_view_greyed((const uint8_t *)GADDR(VA_g_view_grayscale_lut));
+#endif
 }

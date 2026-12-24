@@ -13,14 +13,16 @@
 struct hires_frame {
     uint32_t seq;                    /* different for every drawn frame */
     int w, h;                        /* the large world */
+    int core_w;                      /* its middle columns that belong to the game's frame; the rest is extra view */
     int sw, sh;                      /* the game's frame */
     int vx, vy, vw, vh;              /* its 3D view; everything outside is UI */
     uint8_t base[ROTH_FB_MAX];       /* the game's frame just after its world was drawn */
     uint8_t *pixels;                 /* w * h palette indexes */
 };
 
-/* Window thread. Ask for worlds of this size (0 = none); returns the size that will be drawn. */
-void hires_request(int *w, int *h);
+/* Window thread. Ask for worlds of this size (0 = none), core_w of it for the game's own frame and the rest
+ * beside it; returns the size that will be drawn. */
+void hires_request(int *w, int *core_w, int *h);
 /* Window thread. The large world that belongs to the published frame, or NULL. Valid until the next call. */
 const struct hires_frame *hires_acquire(void);
 /* ui[i] = 0xff where the published frame shows UI, 0 where it shows the world. Returns 0 when the frame

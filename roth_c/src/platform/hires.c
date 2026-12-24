@@ -9,65 +9,105 @@
 #include "roth_host.h"
 #include "hires.h"
 
-/* drawn, flipped, published and being shown can all be different frames */
-#define FRAMES 4
+/* drawn, flipped, published and being shown can all be different frames, and one more to write to */
+#define FRAMES 5
 static struct hires_frame s_frame[FRAMES];
-static int s_want_w, s_want_h;                       /* window thread writes, game thread reads */
+static int s_want_w, s_want_core, s_want_h;                   /* window thread writes, game thread reads */
 static int s_drawn = -1, s_flipped = -1;             /* game thread only */
 static int s_published = -1, s_showing = -1;
 
 #define LOAD(v)     __atomic_load_n(&(v), __ATOMIC_SEQ_CST)
 #define STORE(v, x) __atomic_store_n(&(v), (x), __ATOMIC_SEQ_CST)
 
-void hires_request(int *w, int *h)
+static void scale3(int *w, int *core_w, int *h, int to, int from)
 {
-    if (*w > VIEW_MAX_W) { *h = (int)((int64_t)*h * VIEW_MAX_W / *w); *w = VIEW_MAX_W; }
-    if (*h > VIEW_MAX_H) { *w = (int)((int64_t)*w * VIEW_MAX_H / *h); *h = VIEW_MAX_H; }
-    *w &= ~7;
+    *w = (int)((int64_t)*w * to / from);
+    *core_w = (int)((int64_t)*core_w * to / from);
+    *h = (int)((int64_t)*h * to / from);
+}
+
+void hires_request(int *w, int *core_w, int *h)
+{
+    if (*w > VIEW_MAX_W) scale3(w, core_w, h, VIEW_MAX_W, *w);
+    if (*h > VIEW_MAX_H) scale3(w, core_w, h, VIEW_MAX_H, *h);
+    *core_w &= ~7;
+    *w = *w > *core_w + 7 ? (*w + 7) & ~7 : *core_w;  /* reach the window's edges */
     *h &= ~1;
-    if (*w < 320 || *h < 200)
-        *w = *h = 0;
+    if (*core_w < 320 || *h < 200)
+        *w = *core_w = *h = 0;
     if (*w && !s_frame[0].pixels) {
         uint8_t *all = calloc(FRAMES, VIEW_MAX_W * VIEW_MAX_H);
         if (!all) {
-            *w = *h = 0;
+            *w = *core_w = *h = 0;
             return;
         }
         for (int i = FRAMES - 1; i >= 0; i--)
             s_frame[i].pixels = all + i * (VIEW_MAX_W * VIEW_MAX_H);
     }
     STORE(s_want_h, *h);
+    STORE(s_want_core, *core_w);
     STORE(s_want_w, *w);
+}
+
+static struct hires_frame *free_frame(int *index)
+{
+    static uint32_t seq;
+    int i = 0, published = LOAD(s_published), showing = LOAD(s_showing);
+    while (i == s_drawn || i == s_flipped || i == published || i == showing)
+        i++;
+    s_frame[i].seq = ++seq;
+    *index = i;
+    return &s_frame[i];
 }
 
 /* called by the engine when the world of a frame is drawn and nothing else is yet */
 void host_world_view_drawn(void)
 {
-    static uint32_t seq;
-    int w = LOAD(s_want_w), h = LOAD(s_want_h);
+    int w = LOAD(s_want_w), core = LOAD(s_want_core), h = LOAD(s_want_h);
     s_drawn = -1;
-    if (w <= 0 || h <= 0)
+    if (w <= 0 || h <= 0 || core <= 0 || core > w)            /* the three are written one by one */
         return;
     int doubled = G8(VA_g_hires_line_doubling_flag) != 0;
     int sw = G32(VA_g_screen_pitch), sh = G32(VA_g_screen_pitch + 4) << doubled;
     if (sw <= 0 || sh <= 0 || sw > ROTH_FB_MAXW || sh > ROTH_FB_MAXH)
         return;
 
-    int i = 0, published = LOAD(s_published), showing = LOAD(s_showing);
-    while (i == s_flipped || i == published || i == showing)
-        i++;
-    struct hires_frame *f = &s_frame[i];
-    f->seq = ++seq;
-    f->w = w;   f->h = h;
+    int i;
+    struct hires_frame *f = free_frame(&i);
     f->sw = sw; f->sh = sh;
     f->vx = G32(VA_g_view_x); f->vy = G32(VA_g_view_y) << doubled;
     f->vw = G32(VA_g_view_w); f->vh = G32(VA_g_view_h) << doubled;
+    if (f->vx != 0 || f->vw != sw)                    /* a reduced view has the game's border around it */
+        w = core;
+    f->w = w;   f->h = h;
+    f->core_w = core;
     memcpy(f->base, (const void *)(uintptr_t)(uint32_t)G32(VA_g_framebuffer_ptr), (size_t)sw * sh);
 
     /* the timer tick moves the mouse by the size of the screen, which is changed during the draw */
     host_tick_hold();
-    render_world_view_into(f->pixels, (uint32_t)w, (uint32_t)h);
+    render_world_view_into(f->pixels, (uint32_t)w, (uint32_t)h, (uint32_t)core);
     host_tick_release();
+    s_drawn = i;
+}
+
+/* the inventory turns the view grey and stops drawing the world: do the same to the large one */
+void host_world_view_greyed(const uint8_t *lut)
+{
+    if (s_drawn < 0)
+        return;
+    int i;
+    const struct hires_frame *from = &s_frame[s_drawn];
+    struct hires_frame *f = free_frame(&i);
+    uint32_t seq = f->seq;
+    uint8_t *pixels = f->pixels;
+    *f = *from;
+    f->seq = seq;
+    f->pixels = pixels;
+    for (int y = f->vy; y < f->vy + f->vh; y++)
+        for (int x = f->vx; x < f->vx + f->vw; x++)
+            f->base[y * f->sw + x] = lut[f->base[y * f->sw + x]];
+    for (size_t p = 0, n = (size_t)f->w * f->h; p < n; p++)
+        pixels[p] = lut[from->pixels[p]];
     s_drawn = i;
 }
 

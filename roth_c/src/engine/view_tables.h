@@ -14,6 +14,7 @@ extern uint32_t g_view_row_offsets[VIEW_MAX_H];
 extern uint32_t g_view_span_records[VIEW_SPAN_RECORDS * 6];
 extern uint8_t  g_view_column_angles[VIEW_MAX_W + 8];
 extern uint8_t  g_view_column_angles_copy[VIEW_MAX_W];
+extern uint32_t g_view_focal_w;
 #define VT_CANON(table) ((uint32_t)(uintptr_t)(table) - OBJ_DELTA)
 #define VT_ROW_OFFSETS        VT_CANON(g_view_row_offsets)
 #define VT_SPAN_RECORDS       VT_CANON(g_view_span_records)

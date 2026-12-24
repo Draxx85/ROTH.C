@@ -6,7 +6,8 @@
 
 #include <SDL3/SDL.h>
 
-enum { VIEW_SHAPE_4_3, VIEW_SHAPE_PIXELS, VIEW_SHAPE_STRETCH, VIEW_SHAPES };
+/* wide: the frame at 4:3 with more of the world at the sides of a wider window */
+enum { VIEW_SHAPE_WIDE, VIEW_SHAPE_4_3, VIEW_SHAPE_PIXELS, VIEW_SHAPE_STRETCH, VIEW_SHAPES };
 enum { VIEW_WORLD_HIGH, VIEW_WORLD_ORIGINAL, VIEW_WORLDS };
 enum { VIEW_FILTER_SHARP, VIEW_FILTER_SMOOTH, VIEW_FILTER_PIXELS, VIEW_FILTERS };
 
@@ -21,12 +22,13 @@ int sdl_view_key(SDL_Window *win, const SDL_KeyboardEvent *key);
 /* Where to draw a frame meant to be shown as aspect_w:aspect_h in an out_w x out_h window. */
 SDL_FRect sdl_view_rect(int out_w, int out_h, int aspect_w, int aspect_h);
 
-/* The size a frame of this shape has on screen now, which is the size to draw the world at; 0 x 0 when
- * the world is to stay as the game draws it. */
-void sdl_view_world_size(SDL_Renderer *ren, int aspect_w, int aspect_h, int *w, int *h);
+/* The size to draw the world at: core_w x h is what a frame of this shape covers on screen now, w is more
+ * when the world goes on at its sides. All 0 when the world is to stay as the game draws it. */
+void sdl_view_world_size(SDL_Renderer *ren, int aspect_w, int aspect_h, int *w, int *core_w, int *h);
 
 /* Clear, draw the large world (if any), the frame over it and, for a moment after a change, the name of
- * the new setting. With a world, the frame is transparent wherever it shows no UI. */
-void sdl_view_draw(SDL_Renderer *ren, SDL_Texture *world, SDL_Texture *tex, int aspect_w, int aspect_h);
+ * the new setting. With a world, the frame is transparent wherever it shows no UI and lies
+ * over the middle world_core columns of it. */
+void sdl_view_draw(SDL_Renderer *ren, SDL_Texture *world, int world_core, SDL_Texture *tex, int aspect_w, int aspect_h);
 
 #endif

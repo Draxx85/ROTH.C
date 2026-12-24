@@ -403,9 +403,11 @@ static void configure_view(void)
 }
 
 /* Draw the view of the last render_world_view_pass again, into dst (w x h bytes, w a multiple of 8).
+ * The middle core_w columns (a multiple of 8) show what the game shows. The columns beside them continue
+ * the view at the same scale, and the player's light is spread over them; that needs a game view as wide as the screen. Otherwise core_w is w.
  * No time passes: animations, doors and sounds stay as they are. The game's own view is set up again
  * afterwards. */
-void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h)
+void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h, uint32_t core_w)
 {
     static const uint32_t k_view[] = {
         VA_g_screen_pitch, VA_g_screen_pitch + 4, VA_g_screen_height, VA_g_screen_height + 4,
@@ -415,7 +417,9 @@ void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h)
     int32_t saved[sizeof k_view / sizeof k_view[0]];
     if (G16(VA_g_init_stage_error_strings + 0x118) == 0 || G16(VA_g_init_stage_error_strings + 0x11a) == 0)
         return;                                                /* no view set up yet */
-    if (w > VIEW_MAX_W || h > VIEW_MAX_H || (w & 7) != 0)
+    if (w > VIEW_MAX_W || h > VIEW_MAX_H || (w & 7) != 0 || core_w > w || (core_w & 7) != 0)
+        return;
+    if (core_w != w && (G32(VA_g_view_x) != 0 || G32(VA_g_view_w) != G32(VA_g_screen_pitch)))
         return;
     for (uint32_t i = 0; i < sizeof k_view / sizeof k_view[0]; i++)
         saved[i] = G32(k_view[i]);
@@ -428,16 +432,20 @@ void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h)
     uint32_t old_w = (uint32_t)G32(VA_g_screen_pitch), old_h = (uint32_t)G32(VA_g_screen_pitch + 4);
 
     /* rounded outwards, to the steps configure_render_viewport allows: no gap beside the UI around it */
-    uint32_t x1 = ((uint32_t)G32(VA_g_view_x) + G32(VA_g_view_w)) * w, y1 = ((uint32_t)G32(VA_g_view_y) + G32(VA_g_view_h)) * h;
-    G32(VA_g_view_x) = (int32_t)(((uint32_t)G32(VA_g_view_x) * w / old_w) & ~3u);
+    uint32_t x1 = ((uint32_t)G32(VA_g_view_x) + G32(VA_g_view_w)) * core_w, y1 = ((uint32_t)G32(VA_g_view_y) + G32(VA_g_view_h)) * h;
+    G32(VA_g_view_x) = (int32_t)(((uint32_t)G32(VA_g_view_x) * core_w / old_w) & ~3u);
     G32(VA_g_view_y) = (int32_t)((uint32_t)G32(VA_g_view_y) * h / old_h);
     G32(VA_g_view_w) = (int32_t)(((x1 + old_w - 1) / old_w - G32(VA_g_view_x) + 7) & ~7u);
     G32(VA_g_view_h) = (int32_t)(((y1 + old_h - 1) / old_h - G32(VA_g_view_y) + 1) & ~1u);
-    while ((uint32_t)G32(VA_g_view_x) + G32(VA_g_view_w) > w) G32(VA_g_view_w) -= 8;
+    while ((uint32_t)G32(VA_g_view_x) + G32(VA_g_view_w) > core_w) G32(VA_g_view_w) -= 8;
     while ((uint32_t)G32(VA_g_view_y) + G32(VA_g_view_h) > h) G32(VA_g_view_h) -= 2;
     G32(VA_g_screen_pitch) = (int32_t)w;
     G32(VA_g_screen_pitch + 4) = (int32_t)h;
-    G32(VA_g_screen_height + 4) = (int32_t)((uint64_t)(uint32_t)G32(VA_g_screen_height + 4) * h * old_w / ((uint64_t)w * old_h));   /* pixel shape */
+    G32(VA_g_screen_height + 4) = (int32_t)((uint64_t)(uint32_t)G32(VA_g_screen_height + 4) * h * old_w / ((uint64_t)core_w * old_h));   /* pixel shape */
+    if (core_w != w) {
+        g_view_focal_w = (uint32_t)G32(VA_g_view_w);
+        G32(VA_g_view_w) = (int32_t)w;
+    }
     G32(VA_g_framebuffer_ptr) = (int32_t)(uintptr_t)dst;
     G32(VA_g_video_linear_flag) = 1;
     G8(VA_g_view_scale_flags) = 0;
@@ -461,8 +469,11 @@ void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h)
     commit_view_record(record);
     G16(VA_g_floor_tex_caps + 0x42) = 0;
     setup_surface_render_constants();
+    /* the player's light fades to black at the sides of a 4:3 picture: let it reach the sides of this one */
+    G16(VA_g_span_src_wrap_reoffset + 0x18) = (uint16_t)((uint32_t)(uint16_t)G16(VA_g_span_src_wrap_reoffset + 0x18) * core_w / w);
     render_world_passes();
     *center_y = saved_center_y;
+    g_view_focal_w = 0;
 
     for (uint32_t i = 0; i < sizeof k_view / sizeof k_view[0]; i++)
         G32(k_view[i]) = saved[i];

@@ -12082,8 +12082,15 @@ uint32_t project_point_to_screen_column(int16_t dx, int16_t bx, uint32_t eax_in)
  * [0x90cbd]), the viewport area (0x89f2a/0x89f2c), and the centered framebuffer (0x85414/0x85418). Then
  * bridges the DPMI selector-limit set (0x2fdfc, int 0x31) and tail-calls rebuild_projection_table (native).
  * The 0x854a4 aspect const, view_w/h (0x85cd8/0x85cdc), dims (0x90bf2/4/6) are inputs. */
+#ifdef ROTH_STANDALONE
+uint32_t g_view_focal_w;    /* when set, the scale comes from this width and the rest is extra view at the sides */
+#endif
 void setup_render_projection_scale(void)
 {
+    uint32_t scale_w = (uint16_t)G16(VA_g_view_w);
+#ifdef ROTH_STANDALONE
+    if (g_view_focal_w != 0) scale_w = g_view_focal_w;
+#endif
     G32(VA_g_render_target_buffer + 0x1c) = ((uint32_t)((int32_t)G32(VA_g_screen_height + 0x4) * 0x132)) >> 8;          /* imul 0x132; shr 8 */
     uint16_t a = (uint16_t)((uint16_t)G16(VA_g_render_width) >> 1);
     uint16_t b = (uint16_t)((uint16_t)G16(VA_g_render_height) >> 1);
@@ -12094,12 +12101,12 @@ void setup_render_projection_scale(void)
     *(volatile uint16_t *)(uintptr_t)(edi + 0xe) = aa;
     *(volatile uint16_t *)(uintptr_t)(edi + 0xc) = bb;
 
-    uint32_t eax = (uint16_t)G16(VA_g_view_w);                                    /* view_w (zext16) */
+    uint32_t eax = scale_w;                                                   /* view_w (zext16) */
     eax = (uint32_t)((int32_t)eax * (int32_t)G32(VA_g_render_target_buffer + 0x1c));
     uint32_t edx = (uint32_t)(uint16_t)G16(VA_g_view_h) << 16;
     uint32_t e, f;
     if (eax >= edx) {                                                         /* jb branch2 -> else here */
-        e = (uint16_t)G16(VA_g_view_w);
+        e = scale_w;
         e = ((uint32_t)((int32_t)e * 0x7c)) >> 8;
     } else {
         uint32_t q = 0xa00000u / (uint32_t)G32(VA_g_screen_height + 0x4);                      /* unsigned div */
