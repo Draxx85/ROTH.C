@@ -2717,6 +2717,25 @@ static inline uint16_t if_cur_ds(void) { uint16_t v; __asm__("mov %%ds,%0" : "=r
 static unsigned long g_ifp_sfx_pcm;   /* mechanical sample-flow counters (proof observables) */
 static unsigned long g_ifp_gdv_bytes;
 
+/* A sound ended but its callback cannot run any more, because its voice was stopped or used again. If its record
+ * is still its own, do what the callback would have: unlock the sample and free the record. A sound that the
+ * game stopped has done both already, and its record may belong to a new sound by now. */
+static void sfx_end_record(uint32_t tag, uint32_t voice, uint32_t start)
+{
+    uint8_t *rec = (uint8_t *)(uintptr_t)(CANON(0x83ed4) + tag * 0x9au);
+    uint8_t *vp = (uint8_t *)(uintptr_t)(g_farg_base + VOICE_OFF + voice * VOICE_SZ);
+    if (tag >= 16u || *(uint32_t *)rec == 0 || *(uint32_t *)(rec + 0x18) != voice)
+        return;
+    if ((*(uint16_t *)(vp + 0x30) & 0x8000u) && *(uint16_t *)(vp + 0x34) == tag)
+        return;                                              /* the record is playing something new on this voice */
+    uint32_t desc = rec[5] < 32u ? *(uint32_t *)(uintptr_t)(CANON(0x84874) + rec[5] * 4u) : 0;
+    if (desc == 0 || desc + 0xe != start)
+        return;
+    if (*(uint8_t *)(uintptr_t)(desc + 8) != 0)
+        *(uint8_t *)(uintptr_t)(desc + 8) -= 1;
+    *(uint32_t *)rec = 0;
+}
+
 /* One queued done-cb delivery + resolution — the direct-C equivalent of audio_trap's MAGIC_POLL
  * delivery (far-call + MAGIC_AFTER resolve), transcribed 1:1 from that code (same stale/retagged
  * guards, same action decision incl. the speech rem/eof/ended state machine, same post-cb resolve).
@@ -2743,8 +2762,8 @@ static void audio_if_deliver_cbs(void)
         if (stale || retagged) {
             if (g_sfxtrace)
                 sfx_ev(SFXE_CBDROP, (uint8_t)voice, (uint16_t)qtag, stale ? 1u : 2u, live_tag, qgen);
-            if (qfree && qtag < 16u)
-                *(uint32_t *)(uintptr_t)(CANON(0x83ed4) + qtag * 0x9au) = 0;
+            if (qfree)
+                sfx_end_record(qtag, voice, qstart);
             g_vended[voice] = 0;
             if (g_sptrace && (qspeech || (live_tag & 0xff00u) == 0xed00u))
                 SPLOG("v%u done-cb DROPPED %s (qgen=%u gen=%u qstart=%08x live+00=%08x "
@@ -2812,6 +2831,10 @@ static void audio_if_deliver_cbs(void)
         if (g_sfxtrace)
             sfx_ev(SFXE_CBDELIVER, (uint8_t)voice, (uint16_t)action, (uint32_t)g_sfx_dev,
                    qtag, cboff);
+        /* a one-shot ends with two calls: 0 (data used up) unlocks its sample, 2 (done) frees its record.
+         * Without the first, samples stay locked and after 32 different ones no new sound can be loaded. */
+        if (action == 2 && *(uint16_t *)(cvp + 0x34) < 16u)
+            sos_user_callback_trampoline((uint32_t)g_sfx_dev, 0, voice);
         sos_user_callback_trampoline((uint32_t)g_sfx_dev, action, voice);
         /* resolve — verbatim from audio_trap's MAGIC_AFTER SFX arm */
         {
