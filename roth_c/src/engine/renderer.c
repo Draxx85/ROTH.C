@@ -4760,6 +4760,66 @@ static void wd_column(uint32_t edi0, uint16_t es_sel, uint16_t fs_sel, uint16_t 
     dispatch_world_span_column(&d);                   /* PEELED (was call_orig 0x3778b) */
 }
 
+#ifdef ROTH_STANDALONE
+/* A wide view (g_view_focal_w) is a normal one with more at both sides. The light on a wall, floor or ceiling is
+ * worked out at the ends of its visible part and blended in between, so a surface that reaches into the sides
+ * would be lit differently in the middle. Such surfaces are drawn in three pieces: left side, right side and
+ * then the middle, cut off where the normal view ends. */
+enum { WIDE_LO = VA_g_world_surface_draw_flags, WIDE_HI = VA_g_sprite_render_mode + 4 };
+struct wide_pieces {
+    uint8_t  inputs[WIDE_HI - WIDE_LO];                      /* what the drivers read and may change */
+    int32_t  source;
+    int16_t  left, right, core_left, core_right;
+    int      next;
+};
+static int g_wide_drawing;                                   /* the drivers are being called for a piece */
+
+static int wide_begin(struct wide_pieces *p)
+{
+    if (g_view_focal_w == 0 || g_wide_drawing || G8(VA_g_world_render_subpass_kind) != 0)
+        return 0;
+    p->left  = (int16_t)G16(VA_g_view_bound_left);
+    p->right = (int16_t)G16(VA_g_view_bound_right);
+    p->core_left  = (int16_t)(((uint32_t)G32(VA_g_view_w) - g_view_focal_w) / 2);
+    p->core_right = (int16_t)(p->core_left + g_view_focal_w - 1);
+    if (p->left >= p->core_left && p->right <= p->core_right)
+        return 0;
+    memcpy(p->inputs, (const void *)GADDR(WIDE_LO), sizeof p->inputs);
+    p->source = G32(VA_g_render_source_base_ptr);
+    p->next = 0;
+    g_wide_drawing = 1;
+    return 1;
+}
+
+static int wide_next(struct wide_pieces *p)
+{
+    /* the sides reach a little under the middle, or single pixels stay empty where they meet; not if it can be seen through */
+    int lap = (G8(VA_g_span_textured_mode_flag) | G8(VA_g_span_blend_mode_flag)) ? 0 : 8;
+    while (p->next < 3) {
+        int16_t l = p->left, r = p->right;
+        switch (p->next++) {
+        case 0:  if (l >= p->core_left)  continue;
+                 if (r >= p->core_left + lap)  r = (int16_t)(p->core_left + lap - 1);  break;
+        case 1:  if (r <= p->core_right) continue;
+                 if (l <= p->core_right - lap) l = (int16_t)(p->core_right - lap + 1); break;
+        default: if (l < p->core_left)   l = p->core_left;
+                 if (r > p->core_right)  r = p->core_right;                break;
+        }
+        if (l > r)
+            continue;
+        memcpy((void *)GADDR(WIDE_LO), p->inputs, sizeof p->inputs);
+        G32(VA_g_render_source_base_ptr) = p->source;
+        G16(VA_g_view_bound_left)  = (uint16_t)l;
+        G16(VA_g_view_bound_right) = (uint16_t)r;
+        return 1;
+    }
+    G16(VA_g_view_bound_left)  = (uint16_t)p->left;
+    G16(VA_g_view_bound_right) = (uint16_t)p->right;
+    g_wide_drawing = 0;
+    return 0;
+}
+#endif
+
 /* The shared WALL BODY (0x36b68) — entered by BOTH the wall driver draw_world_surface_spans (0x36b39,
  * after its prelude) AND rasterize_world_spans_scanline's wall path (0x366cb, after the texcoord setup).
  * Factored out so both share it. Reads its selectors from globals + the wall texcoord/extent globals the caller's
@@ -4767,6 +4827,14 @@ static void wd_column(uint32_t edi0, uint16_t es_sel, uint16_t fs_sel, uint16_t 
  * (the parallax-sky degenerate path); 0x366cb's wall path leaves ECX high = 0 (it `sub ecx,ecx` at entry). */
 static void wall_body_36b68(uint32_t ecx_entry, int set_8a334)
 {
+#ifdef ROTH_STANDALONE
+    struct wide_pieces wide;
+    if (wide_begin(&wide)) {
+        while (wide_next(&wide))
+            wall_body_36b68(ecx_entry, set_8a334);
+        return;
+    }
+#endif
     uint16_t fs_sel = (uint16_t)G16(VA_g_world_alt_render_flags + 0x2);                /* 0x36b3f / 0x36a42 mov fs,[0x909b0] */
     if (set_8a334) G16(VA_g_wall_render_flags) = (uint16_t)(G16(VA_g_world_surface_draw_flags) & 1);  /* 0x36b68 (skipped when entered at 0x36b78) */
     uint16_t es_sel = (uint16_t)G16(VA_g_render_target_selector);                /* 0x36b78 mov es,[0x90c06] */
@@ -12877,6 +12945,14 @@ void draw_floorceil_surface(uint32_t esi, uint32_t gs_base, uint32_t fs_base,
 {
 #define HP16(p) (*(volatile uint16_t *)(uintptr_t)(p))
 #define HP32(p) (*(volatile uint32_t *)(uintptr_t)(p))
+#ifdef ROTH_STANDALONE
+    struct wide_pieces wide;
+    if (wide_begin(&wide)) {
+        while (wide_next(&wide))
+            draw_floorceil_surface(esi, gs_base, fs_base, es_fb_base, blend_base, es_sel, fs_sel);
+        return;
+    }
+#endif
     /* ---- setup 0x3a84e ---- */
     G16(VA_g_render_textured_flag) = 0;   /* 0x3a855 is a WORD store -> clears BOTH a22 AND a23 (a23 is stateful otherwise) */
     if (G8(VA_g_span_blend_mode_flag) == 0) {

@@ -25,11 +25,16 @@ struct hires_frame {
 void hires_request(int *w, int *core_w, int *h);
 /* Window thread. The large world that belongs to the published frame, or NULL. Valid until the next call. */
 const struct hires_frame *hires_acquire(void);
+/* Window thread. The number of the published picture, or -1 while it changes. The same number before and after
+ * reading it means that the pixels, the palette and the large world belong together. */
+int hires_picture(void);
 /* ui[i] = 0xff where the published frame shows UI, 0 where it shows the world. Returns 0 when the frame
  * has nothing left of the world (a movie, a full-screen picture). */
 int hires_ui_mask(const struct hires_frame *f, const uint8_t *pixels, uint8_t *ui);
 
-/* Game thread. */
+/* Game thread. Everything that changes the published picture goes between begin and end. */
+void hires_publish_begin(void);
+void hires_publish_end(void);
 void hires_flip(void);               /* the finished frame was taken over for publishing */
 void hires_publish(int with_world);  /* a frame is being published: the flipped one, or something else */
 

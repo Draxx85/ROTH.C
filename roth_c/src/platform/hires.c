@@ -15,6 +15,7 @@ static struct hires_frame s_frame[FRAMES];
 static int s_want_w, s_want_core, s_want_h;                   /* window thread writes, game thread reads */
 static int s_drawn = -1, s_flipped = -1;             /* game thread only */
 static int s_published = -1, s_showing = -1;
+static int s_writers, s_writes;                      /* the published picture: being changed now, times changed */
 
 #define LOAD(v)     __atomic_load_n(&(v), __ATOMIC_SEQ_CST)
 #define STORE(v, x) __atomic_store_n(&(v), (x), __ATOMIC_SEQ_CST)
@@ -60,6 +61,23 @@ static struct hires_frame *free_frame(int *index)
     return &s_frame[i];
 }
 
+/* Low detail (the 0 key, or blur while turning): the world was drawn at half size in the corner of its view
+ * and the game enlarges it later. Do the same to the copy, without the redraw request that goes with it. */
+static void enlarge_low_detail(uint8_t *base)
+{
+    enum { RECTS = 0x40 * 16 };
+    static uint8_t rects[RECTS];
+    int32_t frame = G32(VA_g_framebuffer_ptr), count = G32(VA_g_dirty_rect_count);
+    if (G8(VA_g_view_scale_flags) == 0)
+        return;
+    memcpy(rects, (const void *)GADDR(VA_g_dirty_rects), RECTS);
+    G32(VA_g_framebuffer_ptr) = (int32_t)(uintptr_t)base;
+    blit_scaled_viewport_to_framebuffer();
+    G32(VA_g_framebuffer_ptr) = frame;
+    memcpy((void *)GADDR(VA_g_dirty_rects), rects, RECTS);
+    G32(VA_g_dirty_rect_count) = count;
+}
+
 /* called by the engine when the world of a frame is drawn and nothing else is yet */
 void host_world_view_drawn(void)
 {
@@ -82,6 +100,7 @@ void host_world_view_drawn(void)
     f->w = w;   f->h = h;
     f->core_w = core;
     memcpy(f->base, (const void *)(uintptr_t)(uint32_t)G32(VA_g_framebuffer_ptr), (size_t)sw * sh);
+    enlarge_low_detail(f->base);
 
     /* the timer tick moves the mouse by the size of the screen, which is changed during the draw */
     host_tick_hold();
@@ -117,6 +136,23 @@ void hires_flip(void)
         s_flipped = s_drawn;
     if (LOAD(s_want_w) <= 0)
         s_flipped = -1;
+}
+
+/* A tick can interrupt the game thread while that publishes a movie frame, so writers are counted. */
+void hires_publish_begin(void)
+{
+    __atomic_add_fetch(&s_writers, 1, __ATOMIC_SEQ_CST);
+}
+
+void hires_publish_end(void)
+{
+    __atomic_add_fetch(&s_writes, 1, __ATOMIC_SEQ_CST);
+    __atomic_sub_fetch(&s_writers, 1, __ATOMIC_SEQ_CST);
+}
+
+int hires_picture(void)
+{
+    return LOAD(s_writers) ? -1 : LOAD(s_writes) & 0x7fffffff;
 }
 
 void hires_publish(int with_world)

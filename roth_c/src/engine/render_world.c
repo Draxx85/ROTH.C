@@ -404,7 +404,8 @@ static void configure_view(void)
 
 /* Draw the view of the last render_world_view_pass again, into dst (w x h bytes, w a multiple of 8).
  * The middle core_w columns (a multiple of 8) show what the game shows. The columns beside them continue
- * the view at the same scale, and the player's light is spread over them; that needs a game view as wide as the screen. Otherwise core_w is w.
+ * the view at the same scale; that needs a game view as wide as the screen. Otherwise core_w is w. The player's
+ * light stays as it is: it fades to black at the edges of the middle, and only the light of the room is left beside it.
  * No time passes: animations, doors and sounds stay as they are. The game's own view is set up again
  * afterwards. */
 void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h, uint32_t core_w)
@@ -469,8 +470,6 @@ void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h, uint32_t core_
     commit_view_record(record);
     G16(VA_g_floor_tex_caps + 0x42) = 0;
     setup_surface_render_constants();
-    /* the player's light fades to black at the sides of a 4:3 picture: let it reach the sides of this one */
-    G16(VA_g_span_src_wrap_reoffset + 0x18) = (uint16_t)((uint32_t)(uint16_t)G16(VA_g_span_src_wrap_reoffset + 0x18) * core_w / w);
     render_world_passes();
     *center_y = saved_center_y;
     g_view_focal_w = 0;

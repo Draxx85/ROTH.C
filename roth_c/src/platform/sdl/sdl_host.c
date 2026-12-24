@@ -117,19 +117,6 @@ static void send_key(SDL_Scancode s, int down)
     push_key(down ? make : (make | 0x80));
 }
 
-/* seqlock-lite frame read: the producer (shm_tick) writes the whole frame into ->pixels in one
- * memcpy and bumps ->frame LAST (traps.c single-pass staged publish + frame++). So reading ->frame
- * before and after the palette->RGBA convert, and retrying if it changed, means we never upload a
- * frame the producer was memcpy'ing through. ->frame isn't marked volatile in the (pointer-free,
- * cross-ABI) struct, so read it through a volatile lvalue to force the re-read. Bounded retry, then
- * present regardless — matches the shipping viewer's tolerance (it doesn't check ->frame at all),
- * and touches the producer NOT AT ALL (design §3 "optionally add a seqlock now that producer +
- * consumer share an address space"; the shm publish path is unchanged). */
-static inline uint32_t rd_frame(void)
-{
-    return *(volatile uint32_t *)&g_shm->frame;
-}
-
 /* M3 auto-sanity: can SDL video init here? Init + immediately quit the video subsystem, so main()
  * can fail cleanly (suggesting --headless) before spawning the game thread. See sdl_host.h. */
 int sdl_video_preflight(void)
@@ -162,18 +149,24 @@ static SDL_Texture *read_frame(SDL_Renderer *ren, uint32_t *rgb, int w, int h, i
     static uint32_t argb[256], world_argb[256], world_seq;
     static SDL_Texture *world;
     static int world_w, world_h;
-    const struct hires_frame *f;
-    int n = w * h, tries = 0;
-    uint32_t f0;
-    do {
-        f0 = rd_frame();
+    const struct hires_frame *f = NULL;
+    int n = w * h, picture;
+    for (int tries = 0; tries < 100; tries++) {    /* a write takes a fraction of a millisecond */
+        picture = hires_picture();
+        if (picture < 0) {
+            SDL_DelayNS(50000);
+            continue;
+        }
         for (int i = 0; i < 256; i++)              /* 6-bit VGA DAC -> ARGB8888 */
             argb[i] = 0xff000000u | (uint32_t)(uint8_t)(g_shm->palette[i * 3 + 0] << 2) << 16 |
                       (uint32_t)(uint8_t)(g_shm->palette[i * 3 + 1] << 2) << 8 |
                       (uint8_t)(g_shm->palette[i * 3 + 2] << 2);
         memcpy(pixels, g_shm->pixels, (size_t)n);
         f = hires_acquire();
-    } while (rd_frame() != f0 && ++tries < 4);
+        if (hires_picture() == picture)
+            break;
+        f = NULL;
+    }
 
     if (f && (f->sw != w || f->sh != h || !hires_ui_mask(f, pixels, ui)))
         f = NULL;

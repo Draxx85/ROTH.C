@@ -1352,19 +1352,24 @@ static void modex_arm(void)
 void host_flip_video_page(uint32_t eax)
 {
     (void)eax;
+    host_tick_hold();                              /* a tick in between would publish a frame with another frame's world */
     uint32_t lfb = GV32(VA_g_linear_framebuffer_ptr);                  /* g_linear_framebuffer_ptr (0 = Mode-X/VGA planar) */
     if (lfb != 0) {                                /* VESA LFB branch (0x2e2bb): int10 4F07 set-display-start */
         uint32_t scan = GV16(VA_g_init_stage_error_strings + 0x13a) ? (uint32_t)GV16(VA_g_screen_height) : 0;
         vesa_set_display_start(scan, 0);
         uint16_t a = GV16(VA_g_init_stage_error_strings + 0x136); GV16(VA_g_init_stage_error_strings + 0x136) = GV16(VA_g_init_stage_error_strings + 0x13a); GV16(VA_g_init_stage_error_strings + 0x13a) = a;
     } else {
-        if (GV8(VA_g_rawscreen_flag) != 0) return;             /* 0x2e2ba: flip suppressed */
+        if (GV8(VA_g_rawscreen_flag) != 0) {                   /* 0x2e2ba: flip suppressed */
+            host_tick_release();
+            return;
+        }
         uint16_t a = GV16(VA_g_init_stage_error_strings + 0x136); GV16(VA_g_init_stage_error_strings + 0x136) = GV16(VA_g_init_stage_error_strings + 0x13a); GV16(VA_g_init_stage_error_strings + 0x13a) = a;
         if (GV16(VA_g_vga_mode_configured) != 1) modex_arm();       /* 0x2e23c: call 0x2e36b (arms + page-word reset) */
     }
     video_publish_composed();                      /* the CRTC/4F07 flip -> snapshot the back buffer */
     GV16(VA_g_render_target_buffer + 0xc) = GV16(VA_g_frame_tick_counter);                 /* 0x2e292: record the frame counter after the flip */
     { uint16_t a = GV16(VA_g_init_stage_error_strings + 0x134); GV16(VA_g_init_stage_error_strings + 0x134) = GV16(VA_g_init_stage_error_strings + 0x138); GV16(VA_g_init_stage_error_strings + 0x138) = a; }
+    host_tick_release();
 }
 
 /* modex_clear_draw_page — 0x2e18b: sequencer map-mask=0xf (port I/O the trap host drops), then
@@ -1440,6 +1445,7 @@ static void gdv_publish_frame(void)
     if (w < 1 || w > ROTH_FB_MAXW || h < 1 || h > ROTH_FB_MAXH ||
         (uint32_t)w * h > ROTH_FB_MAX || stride < w || stride >= 2 * w)
         return;                        /* bad dims / 16-bpp hi-colour */
+    hires_publish_begin();
     hires_publish(0);
     /* Per-frame dynamic half-res (DAT_91de2): the GDV interleaves full-res and
      * half-res frames. A half-res frame fills only the top half of the rows
@@ -1528,6 +1534,7 @@ static void gdv_publish_frame(void)
         /* line-doubled (320x400) modes display at their logical 4:3 aspect */
         g_shm->aspect_h = GV8(VA_g_hires_line_doubling_flag) ? (uint32_t)MH / 2 : (uint32_t)MH;
         g_shm->frame++;
+        hires_publish_end();
         return;
     }
 
@@ -1547,6 +1554,7 @@ static void gdv_publish_frame(void)
     g_shm->cur_w = g_shm->aspect_w = (uint32_t)w;
     g_shm->cur_h = g_shm->aspect_h = (uint32_t)h;
     g_shm->frame++;
+    hires_publish_end();
 }
 
 /* Public entry for the lifted gdv_emit_decoded_frame (lift_gdv_cutscene.c): publish the complete
@@ -1668,6 +1676,7 @@ static void shm_tick(void)
         }
         *(volatile uint8_t *)(uintptr_t)(0x7f560u + OBJ_DELTA) |= 1;
     }
+    hires_publish_begin();
     memcpy(g_shm->palette, g_dac_rgb, sizeof g_shm->palette);
 
     /* Plain mode 13h reaches the screen as a linear 0xA0000 image (and carries
@@ -1783,6 +1792,7 @@ static void shm_tick(void)
     }
 #endif
     g_shm->frame++;
+    hires_publish_end();
     if (g_probe_blend && (g_shm->frame % 140) == 0) /* ~once/2s */
         LOGE("probe: transpTex-spans=%u  reached-blend=%u  NONblend-qa=0x%x  blend-qa=0x%x\n",
              g_shm->probe[0], g_shm->probe[1], g_shm->probe[2], g_shm->probe[3]);
