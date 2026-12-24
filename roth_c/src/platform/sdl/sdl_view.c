@@ -1,4 +1,4 @@
-/* sdl_view.c - full screen, picture shape and filter for the game window (see sdl_view.h).
+/* sdl_view.c - full screen, picture shape, filter and world size for the game window (see sdl_view.h).
  * Main thread only. */
 #ifdef ROTH_STANDALONE
 
@@ -16,6 +16,11 @@ static const char *const k_shape_note[VIEW_SHAPES] = {
 static const char *const k_filter_ini[VIEW_FILTERS] = { "sharp", "smooth", "pixels" };
 static const char *const k_filter_note[VIEW_FILTERS] = {
     "Filter: sharp", "Filter: smooth", "Filter: raw pixels"
+};
+
+static const char *const k_world_ini[VIEW_WORLDS] = { "high", "original" };
+static const char *const k_world_note[VIEW_WORLDS] = {
+    "3D world: window resolution", "3D world: original resolution"
 };
 
 #define NOTE_MS 2000
@@ -52,6 +57,8 @@ void sdl_view_load(const char *game_dir)
             g_view.shape = find_name(k_shape_ini, VIEW_SHAPES, value, g_view.shape);
         else if (SDL_strcasecmp(name, "Filter") == 0)
             g_view.filter = find_name(k_filter_ini, VIEW_FILTERS, value, g_view.filter);
+        else if (SDL_strcasecmp(name, "World") == 0)
+            g_view.world = find_name(k_world_ini, VIEW_WORLDS, value, g_view.world);
     }
     fclose(f);
 }
@@ -66,11 +73,13 @@ static void changed(const char *note)
         fprintf(stderr, "[sdl] cannot save rothc.ini\n");
         return;
     }
-    fprintf(f, "; Window settings. Alt+Enter: full screen, F11: shape, Shift+F11: filter\n"
+    fprintf(f, "; Window settings. Alt+Enter: full screen, F11: shape, Shift+F11: filter, Ctrl+F11: 3D world\n"
                "Fullscreen=%s   ; on, off\n"
                "Shape=%s   ; 4:3, pixels, stretch\n"
-               "Filter=%s   ; sharp, smooth, pixels\n",
-            g_view.fullscreen ? "on" : "off", k_shape_ini[g_view.shape], k_filter_ini[g_view.filter]);
+               "Filter=%s   ; sharp, smooth, pixels\n"
+               "World=%s   ; high (window resolution), original\n",
+            g_view.fullscreen ? "on" : "off", k_shape_ini[g_view.shape], k_filter_ini[g_view.filter],
+            k_world_ini[g_view.world]);
     fclose(f);
 }
 
@@ -98,7 +107,10 @@ int sdl_view_key(SDL_Window *win, const SDL_KeyboardEvent *key)
     }
     if (key->scancode == SDL_SCANCODE_F11) {
         if (key->down && !key->repeat) {
-            if (key->mod & SDL_KMOD_SHIFT) {
+            if (key->mod & SDL_KMOD_CTRL) {
+                g_view.world = (g_view.world + 1) % VIEW_WORLDS;
+                changed(k_world_note[g_view.world]);
+            } else if (key->mod & SDL_KMOD_SHIFT) {
                 g_view.filter = (g_view.filter + 1) % VIEW_FILTERS;
                 changed(k_filter_note[g_view.filter]);
             } else {
@@ -141,7 +153,18 @@ static SDL_ScaleMode scale_mode(void)
     }
 }
 
-void sdl_view_draw(SDL_Renderer *ren, SDL_Texture *tex, int aspect_w, int aspect_h)
+void sdl_view_world_size(SDL_Renderer *ren, int aspect_w, int aspect_h, int *w, int *h)
+{
+    int out_w, out_h;
+    *w = *h = 0;
+    if (g_view.world != VIEW_WORLD_HIGH || !SDL_GetCurrentRenderOutputSize(ren, &out_w, &out_h))
+        return;
+    SDL_FRect r = sdl_view_rect(out_w, out_h, aspect_w, aspect_h);
+    *w = (int)r.w;
+    *h = (int)r.h;
+}
+
+void sdl_view_draw(SDL_Renderer *ren, SDL_Texture *world, SDL_Texture *tex, int aspect_w, int aspect_h)
 {
     int out_w, out_h;
     SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
@@ -149,6 +172,10 @@ void sdl_view_draw(SDL_Renderer *ren, SDL_Texture *tex, int aspect_w, int aspect
     if (!SDL_GetCurrentRenderOutputSize(ren, &out_w, &out_h) || out_w <= 0 || out_h <= 0)
         return;
     SDL_FRect dst = sdl_view_rect(out_w, out_h, aspect_w, aspect_h);
+    if (world) {
+        SDL_SetTextureScaleMode(world, SDL_SCALEMODE_LINEAR);     /* the same size or a few pixels off */
+        SDL_RenderTexture(ren, world, NULL, &dst);
+    }
     SDL_SetTextureScaleMode(tex, scale_mode());
     SDL_RenderTexture(ren, tex, NULL, &dst);
 

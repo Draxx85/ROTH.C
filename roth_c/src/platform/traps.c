@@ -9,6 +9,7 @@
 #include "calltrace.h"
 #include "capture.h"
 #include "g_names.h"   /* VA_<global> canon-VA constants for the GV8/GV16/GV32 sites (generated) */
+#include "hires.h"
 #include "sys/sys.h"   /* per-OS tick seam: sys_tick_start/_set_period/_stop + roth_tick_isr */
 /* Plugin seam prototypes (task #103 two-flavor ruling): MODDABLE imgfree only — the vanilla flavor
  * (-DROTH_VANILLA) links no plugin loader, so these dispatch calls are compiled out entirely. The
@@ -1317,6 +1318,7 @@ void video_publish_composed(void)
      * their logical aspect (320x200) — a 4:3-ish screen, not a tall portrait. */
     g_clean_ah = GV8(VA_g_hires_line_doubling_flag) ? (uint32_t)ph / 2 : ph; /* g_hires_line_doubling_flag */
     g_clean_valid = 1;
+    hires_flip();
 }
 
 /* modex_arm — faithful transcription of the Mode-X arm 0x2e36b (shared by the image-free
@@ -1438,6 +1440,7 @@ static void gdv_publish_frame(void)
     if (w < 1 || w > ROTH_FB_MAXW || h < 1 || h > ROTH_FB_MAXH ||
         (uint32_t)w * h > ROTH_FB_MAX || stride < w || stride >= 2 * w)
         return;                        /* bad dims / 16-bpp hi-colour */
+    hires_publish(0);
     /* Per-frame dynamic half-res (DAT_91de2): the GDV interleaves full-res and
      * half-res frames. A half-res frame fills only the top half of the rows
      * (0x08 = vertical) and/or left half of the columns (0x04 = horizontal) of
@@ -1686,6 +1689,7 @@ static void shm_tick(void)
 #ifdef ROTH_STANDALONE
         pubtgt = g_pub_stage; ig_staging = 1;   /* stage -> single-pass publish (overlay tear fix) */
 #endif
+        hires_publish(0);
         memcpy(pubtgt, (const void *)(uintptr_t)VGA_LIN,
                ROTH_FB_W * ROTH_FB_H);
         g_shm->cur_w = g_shm->aspect_w = ROTH_FB_W;
@@ -1704,6 +1708,7 @@ static void shm_tick(void)
          * shipping the back buffer (covers non-LFB / Mode-X). Scoped to the popup
          * so the world-render snapshot path is untouched. */
         int done = 0;
+        hires_publish(1);
         if (GV32(VA_g_inspect_popup_active)) {                 /* g_inspect_popup_active */
             done = video_publish_lfb_page();
             if (!done)
@@ -2063,7 +2068,7 @@ static void shm_tick(void)
  * back-ends can run it. It does NO CPU segment-register work: on i386 signal delivery drops the host
  * TLS selectors, so alarm_handler restores fs/gs around this call, but the body itself must stay
  * segment-agnostic for back-ends whose thread selectors are already correct. */
-void roth_tick_isr(void)
+static void tick_body(void)
 {
     /* imgfree-boot: force the always-interactive surrogate on so the shm_tick below drives the
      * lifted C ISR bodies directly this tick. Dead until roth_boot sets g_standalone_boot (nothing does
@@ -2072,6 +2077,30 @@ void roth_tick_isr(void)
         g_os_interactive = 1;
 
     shm_tick();   /* honors g_shm->quit -> _exit(0) internally */
+}
+
+static volatile int g_tick_held, g_tick_missed;
+
+void roth_tick_isr(void)
+{
+    if (g_tick_held)
+        __atomic_add_fetch(&g_tick_missed, 1, __ATOMIC_SEQ_CST);
+    else
+        tick_body();
+}
+
+void host_tick_hold(void)
+{
+    g_tick_held = 1;
+}
+
+void host_tick_release(void)
+{
+    while (g_tick_missed > 0) {
+        __atomic_sub_fetch(&g_tick_missed, 1, __ATOMIC_SEQ_CST);
+        tick_body();
+    }
+    g_tick_held = 0;
 }
 
 /* The POSIX interval-timer tick handler: restores the host TLS selectors, runs the portable tick body,

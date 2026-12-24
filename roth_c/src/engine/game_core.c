@@ -377,6 +377,9 @@ void tick_ambient_render_and_map(void)
     regs_t r; memset(&r, 0, sizeof r);
     r.eax = (uint32_t)GADDR(VA_g_das_cache_slots + 0x5a0);
     gc_call(&r, 0x287b6);                          /* render_world_view_pass(&0x89ed0) */
+#ifdef ROTH_STANDALONE
+    host_world_view_drawn();
+#endif
     if (G8(VA_g_debug_map_enabled) != 0)
         gc_call(&r, 0x10dce);                      /* draw_map_overlay */
 }

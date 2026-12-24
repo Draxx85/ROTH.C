@@ -106,6 +106,8 @@ uint32_t host_lowmem_load(uint32_t ea, int sz);   /* g_lowmem shadow (RM IVT/BDA
 void     host_lowmem_store(uint32_t ea, uint32_t val, int sz);
 void video_int10(cpu_t *c);
 void mouse_int33(cpu_t *c);
+void host_tick_hold(void);         /* game thread: no timer ticks until host_tick_release, which runs the missed ones */
+void host_tick_release(void);
 void video_publish_composed(void); /* publish the back buffer at a page flip */
 void host_flip_video_page(uint32_t eax); /* image-free host present for flip_video_page 0x2e1e8 */
 void host_blank_active_video_page(void); /* image-free body for blank_active_video_page 0x2e140 */

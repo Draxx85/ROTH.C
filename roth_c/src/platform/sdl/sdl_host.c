@@ -23,6 +23,7 @@
 #include <SDL3/SDL.h>
 #include "shared_fb.h"
 #include "sdl/sdl_view.h"
+#include "hires.h"
 #include "sdl/sdl_audio.h"   /* M2: the in-process SDL3 audio consumer (PCM ring + MIDI->TSF) */
 
 #include <stdint.h>
@@ -152,6 +153,62 @@ void sdl_window_settings(const char *game_dir, int fullscreen)
 /* window size at scale 1: the 4:3 screen a 320x200 frame filled */
 #define WINDOW_W 320
 #define WINDOW_H 240
+
+/* The published frame as ARGB, and the large world under it. Returns the world texture, or NULL when the
+ * frame stands alone. */
+static SDL_Texture *read_frame(SDL_Renderer *ren, uint32_t *rgb, int w, int h)
+{
+    static uint8_t pixels[ROTH_FB_MAX], ui[ROTH_FB_MAX];
+    static uint32_t argb[256], world_argb[256], world_seq;
+    static SDL_Texture *world;
+    static int world_w, world_h;
+    const struct hires_frame *f;
+    int n = w * h, tries = 0;
+    uint32_t f0;
+    do {
+        f0 = rd_frame();
+        for (int i = 0; i < 256; i++)              /* 6-bit VGA DAC -> ARGB8888 */
+            argb[i] = 0xff000000u | (uint32_t)(uint8_t)(g_shm->palette[i * 3 + 0] << 2) << 16 |
+                      (uint32_t)(uint8_t)(g_shm->palette[i * 3 + 1] << 2) << 8 |
+                      (uint8_t)(g_shm->palette[i * 3 + 2] << 2);
+        memcpy(pixels, g_shm->pixels, (size_t)n);
+        f = hires_acquire();
+    } while (rd_frame() != f0 && ++tries < 4);
+
+    if (f && (f->sw != w || f->sh != h || !hires_ui_mask(f, pixels, ui)))
+        f = NULL;
+    for (int i = 0; i < n; i++)                    /* clear pixels keep their colour: smooth edges need it */
+        rgb[i] = f && !ui[i] ? argb[pixels[i]] & 0xffffffu : argb[pixels[i]];
+    if (!f)
+        return NULL;
+
+    if (!world || world_w != f->w || world_h != f->h) {
+        SDL_DestroyTexture(world);
+        world = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, f->w, f->h);
+        world_w = f->w;
+        world_h = f->h;
+        world_seq = 0;
+    }
+    if (world && (world_seq != f->seq || memcmp(world_argb, argb, sizeof argb) != 0)) {
+        void *dst;
+        int pitch;
+        if (SDL_LockTexture(world, NULL, &dst, &pitch)) {
+            for (int y = 0; y < f->h; y++) {
+                const uint8_t *src = f->pixels + (size_t)y * f->w;
+                uint32_t *row = (uint32_t *)((uint8_t *)dst + (size_t)y * pitch);
+                for (int x = 0; x < f->w; x++)
+                    row[x] = argb[src[x]];
+            }
+            SDL_UnlockTexture(world);
+            memcpy(world_argb, argb, sizeof argb);
+            world_seq = f->seq;
+        }
+    }
+    if (!world)                                    /* no large texture: show the whole small frame */
+        for (int i = 0; i < n; i++)
+            rgb[i] |= 0xff000000u;
+    return world;
+}
 
 int sdl_present_run(int scale)
 {
@@ -310,24 +367,12 @@ int sdl_present_run(int scale)
             cur_tex_w = w; cur_tex_h = h;
         }
 
-        /* palette (6-bit VGA DAC) -> ARGB8888, read under the seqlock-lite frame guard */
-        int n = w * h;
-        int tries = 0;
-        uint32_t f0, f1;
-        do {
-            f0 = rd_frame();
-            for (int i = 0; i < n; i++) {
-                uint8_t idx = g_shm->pixels[i];
-                uint8_t r = g_shm->palette[idx * 3 + 0] << 2;
-                uint8_t g = g_shm->palette[idx * 3 + 1] << 2;
-                uint8_t b = g_shm->palette[idx * 3 + 2] << 2;
-                rgb[i] = 0xff000000u | (r << 16) | (g << 8) | b;
-            }
-            f1 = rd_frame();
-        } while (f1 != f0 && ++tries < 2);
-
+        int world_w, world_h;
+        sdl_view_world_size(ren, aw, ah, &world_w, &world_h);
+        hires_request(&world_w, &world_h);
+        SDL_Texture *world = read_frame(ren, rgb, w, h);
         SDL_UpdateTexture(tex, NULL, rgb, w * 4);
-        sdl_view_draw(ren, tex, aw, ah);
+        sdl_view_draw(ren, world, tex, aw, ah);
         if (shot_path && !shot_done && ++present_ct >= shot_at) {
             SDL_Surface *sh = SDL_RenderReadPixels(ren, NULL);
             if (sh && SDL_SaveBMP(sh, shot_path))

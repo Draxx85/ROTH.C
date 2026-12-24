@@ -427,10 +427,14 @@ void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h)
     int32_t old_focal_x = (uint16_t)G16(VA_g_init_stage_error_strings + 0x118), old_focal_y = (uint16_t)G16(VA_g_init_stage_error_strings + 0x11a);
     uint32_t old_w = (uint32_t)G32(VA_g_screen_pitch), old_h = (uint32_t)G32(VA_g_screen_pitch + 4);
 
-    G32(VA_g_view_x) = (int32_t)((uint32_t)G32(VA_g_view_x) * w / old_w);
-    G32(VA_g_view_w) = (int32_t)((uint32_t)G32(VA_g_view_w) * w / old_w);
+    /* rounded outwards, to the steps configure_render_viewport allows: no gap beside the UI around it */
+    uint32_t x1 = ((uint32_t)G32(VA_g_view_x) + G32(VA_g_view_w)) * w, y1 = ((uint32_t)G32(VA_g_view_y) + G32(VA_g_view_h)) * h;
+    G32(VA_g_view_x) = (int32_t)(((uint32_t)G32(VA_g_view_x) * w / old_w) & ~3u);
     G32(VA_g_view_y) = (int32_t)((uint32_t)G32(VA_g_view_y) * h / old_h);
-    G32(VA_g_view_h) = (int32_t)((uint32_t)G32(VA_g_view_h) * h / old_h);
+    G32(VA_g_view_w) = (int32_t)(((x1 + old_w - 1) / old_w - G32(VA_g_view_x) + 7) & ~7u);
+    G32(VA_g_view_h) = (int32_t)(((y1 + old_h - 1) / old_h - G32(VA_g_view_y) + 1) & ~1u);
+    while ((uint32_t)G32(VA_g_view_x) + G32(VA_g_view_w) > w) G32(VA_g_view_w) -= 8;
+    while ((uint32_t)G32(VA_g_view_y) + G32(VA_g_view_h) > h) G32(VA_g_view_h) -= 2;
     G32(VA_g_screen_pitch) = (int32_t)w;
     G32(VA_g_screen_pitch + 4) = (int32_t)h;
     G32(VA_g_screen_height + 4) = (int32_t)((uint64_t)(uint32_t)G32(VA_g_screen_height + 4) * h * old_w / ((uint64_t)w * old_h));   /* pixel shape */

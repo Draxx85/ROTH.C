@@ -128,7 +128,7 @@ SDL3_INC := $(SDL3_DIR)/include
 SDL3_LIB := $(SDL3_DIR)/lib
 # the in-process SDL3 window + audio consumer TUs + link libs (standalone only; -pthread for
 # the game thread; -lm for the TinySoundFont synth's float DSP in sdl_tsf.o).
-SDL_OBJS   := $(BUILD)/sdl_host.o $(BUILD)/sdl_view.o $(BUILD)/sdl_audio.o $(BUILD)/sdl_tsf.o
+SDL_OBJS   := $(BUILD)/hires.o $(BUILD)/sdl_host.o $(BUILD)/sdl_view.o $(BUILD)/sdl_audio.o $(BUILD)/sdl_tsf.o
 ifeq ($(CROSS),mingw)
 # WINDOWS: -lSDL3 resolves the import lib libSDL3.dll.a; SDL3.dll is found beside rothc.exe at
 # runtime (the Windows loader default — no rpath/$ORIGIN analog). No -rpath (PE has none).
@@ -442,7 +442,7 @@ $(BUILD)/%_if.o: $(ENGINE)/%.c $(ENGINE)/engine.h $(ENGINE)/common.h | $(BUILD)
 # shared traps.c, image-free (function-sectioned so the unreached int-trap servicer gc's away). The
 # only seam consumer now is the plugin loader (plugins_dispatch_scancode/_compose_tick, guarded
 # #ifdef ROTH_STANDALONE && !ROTH_VANILLA); there is no compile-time mods layer, so no -Imods.
-$(BUILD)/traps_if.o: $(PLATFORM)/traps.c | $(BUILD)
+$(BUILD)/traps_if.o: $(PLATFORM)/traps.c $(PLATFORM)/hires.h | $(BUILD)
 	$(CC) $(STANDALONE_CFLAGS) -c -o $@ $<
 # main.c compiled -DROTH_STANDALONE (the image-free program entry / boot dispatch). Includes the
 # SDL-free sdl/sdl_host.h (no SDL headers needed here — only sdl_host.c pulls in SDL3).
@@ -450,8 +450,11 @@ $(BUILD)/main_if.o: $(PLATFORM)/main.c $(PLATFORM)/sdl/sdl_host.h | $(BUILD)
 	$(CC) $(MAINIF_CFLAGS) -c -o $@ $<
 # the in-process SDL3 window (native SDL3; ROTH_STANDALONE + the SDL3 include path). Linked ONLY
 # into the roth game binary — the differential trap host never compiles or links this TU.
-$(BUILD)/sdl_host.o: $(PLATFORM)/sdl/sdl_host.c $(PLATFORM)/sdl/sdl_host.h $(PLATFORM)/sdl/sdl_view.h $(PLATFORM)/sdl/sdl_audio.h $(PLATFORM)/shared_fb.h | $(BUILD)
+$(BUILD)/sdl_host.o: $(PLATFORM)/sdl/sdl_host.c $(PLATFORM)/sdl/sdl_host.h $(PLATFORM)/sdl/sdl_view.h $(PLATFORM)/sdl/sdl_audio.h $(PLATFORM)/shared_fb.h $(PLATFORM)/hires.h | $(BUILD)
 	$(CC) $(STANDALONE_CFLAGS) -I$(SDL3_INC) -c -o $@ $<
+# the 3D world at window resolution under the game's own frame
+$(BUILD)/hires.o: $(PLATFORM)/hires.c $(PLATFORM)/hires.h $(PLATFORM)/shared_fb.h $(PLATFORM)/../engine/view_tables.h | $(BUILD)
+	$(CC) $(STANDALONE_CFLAGS) -c -o $@ $<
 # full screen, picture shape and filter for that window
 $(BUILD)/sdl_view.o: $(PLATFORM)/sdl/sdl_view.c $(PLATFORM)/sdl/sdl_view.h | $(BUILD)
 	$(CC) $(STANDALONE_CFLAGS) -I$(SDL3_INC) -c -o $@ $<

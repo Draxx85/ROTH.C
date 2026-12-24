@@ -1,0 +1,34 @@
+/* hires.h - the 3D world at window resolution, under the game's own frame.
+ *
+ * The game draws its 640x480 (or smaller) frame as always: world first, then the UI over it. Right after
+ * the world, the game thread keeps a copy of that frame and draws the same world again, larger. Pixels of
+ * the finished frame that no longer match the copy are UI. The window shows the large world and, over it,
+ * only those pixels, so text and panels keep the size and shape of the original frame. */
+#ifndef ROTH_HIRES_H
+#define ROTH_HIRES_H
+
+#include <stdint.h>
+#include "shared_fb.h"
+
+struct hires_frame {
+    uint32_t seq;                    /* different for every drawn frame */
+    int w, h;                        /* the large world */
+    int sw, sh;                      /* the game's frame */
+    int vx, vy, vw, vh;              /* its 3D view; everything outside is UI */
+    uint8_t base[ROTH_FB_MAX];       /* the game's frame just after its world was drawn */
+    uint8_t *pixels;                 /* w * h palette indexes */
+};
+
+/* Window thread. Ask for worlds of this size (0 = none); returns the size that will be drawn. */
+void hires_request(int *w, int *h);
+/* Window thread. The large world that belongs to the published frame, or NULL. Valid until the next call. */
+const struct hires_frame *hires_acquire(void);
+/* ui[i] = 0xff where the published frame shows UI, 0 where it shows the world. Returns 0 when the frame
+ * has nothing left of the world (a movie, a full-screen picture). */
+int hires_ui_mask(const struct hires_frame *f, const uint8_t *pixels, uint8_t *ui);
+
+/* Game thread. */
+void hires_flip(void);               /* the finished frame was taken over for publishing */
+void hires_publish(int with_world);  /* a frame is being published: the flipped one, or something else */
+
+#endif

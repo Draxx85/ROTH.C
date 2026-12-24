@@ -102,8 +102,9 @@ Common switches:
 | `--headless`        | no window; publishes the framebuffer to shared memory for the dev viewer                                |
 
 Keys for the window: **Alt+Enter** full screen, **F11** picture shape (4:3 like the original monitor,
-square pixels, fill the window), **Shift+F11** filter (sharp, smooth, raw pixels). The choices are kept
-in `rothc.ini` in the game directory.
+square pixels, fill the window), **Shift+F11** filter (sharp, smooth, raw pixels), **Ctrl+F11** 3D world at window resolution or as the
+original drew it. Text, menus and items keep their original pixels and proportions either way. The
+choices are kept in `rothc.ini` in the game directory.
 
 ## The dev viewer (optional)
 
