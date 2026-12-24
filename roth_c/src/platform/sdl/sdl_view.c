@@ -19,9 +19,11 @@ static const char *const k_filter_note[VIEW_FILTERS] = {
     "Filter: sharp", "Filter: smooth", "Filter: raw pixels"
 };
 
-static const char *const k_world_ini[VIEW_WORLDS] = { "high", "original" };
+static const char *const k_world_ini[VIEW_WORLDS] = { "high", "1440", "1080", "720", "480", "original" };
+static const int k_world_lines[VIEW_WORLDS] = { 0, 1440, 1080, 720, 480, 0 };
 static const char *const k_world_note[VIEW_WORLDS] = {
-    "3D world: window resolution", "3D world: original resolution"
+    "3D world: window resolution", "3D world: 1440 lines", "3D world: 1080 lines", "3D world: 720 lines",
+    "3D world: 480 lines", "3D world: original resolution"
 };
 
 #define NOTE_MS 2000
@@ -78,7 +80,7 @@ static void changed(const char *note)
                "Fullscreen=%s   ; on, off\n"
                "Shape=%s   ; wide, 4:3, pixels, stretch\n"
                "Filter=%s   ; sharp, smooth, pixels\n"
-               "World=%s   ; high (window resolution), original\n",
+               "World=%s   ; high (window resolution), 1440, 1080, 720, 480 (lines), original\n",
             g_view.fullscreen ? "on" : "off", k_shape_ini[g_view.shape], k_filter_ini[g_view.filter],
             k_world_ini[g_view.world]);
     fclose(f);
@@ -213,12 +215,18 @@ void sdl_view_world_size(SDL_Renderer *ren, int aspect_w, int aspect_h, int *w, 
 {
     int out_w, out_h;
     *w = *core_w = *h = 0;
-    if (g_view.world != VIEW_WORLD_HIGH || !SDL_GetCurrentRenderOutputSize(ren, &out_w, &out_h))
+    if (g_view.world == VIEW_WORLD_ORIGINAL || !SDL_GetCurrentRenderOutputSize(ren, &out_w, &out_h))
         return;
     SDL_FRect r = sdl_view_rect(out_w, out_h, aspect_w, aspect_h);
     *core_w = (int)r.w;
     *w = g_view.shape == VIEW_SHAPE_WIDE ? out_w : *core_w;
     *h = (int)r.h;
+    int lines = k_world_lines[g_view.world];
+    if (lines && *h > 0) {
+        *core_w = (int)((int64_t)*core_w * lines / *h);
+        *w = (int)((int64_t)*w * lines / *h);
+        *h = lines;
+    }
 }
 
 void sdl_view_draw(SDL_Renderer *ren, SDL_Texture *world, int world_core, SDL_Texture *tex, int aspect_w, int aspect_h)
@@ -233,7 +241,9 @@ void sdl_view_draw(SDL_Renderer *ren, SDL_Texture *world, int world_core, SDL_Te
         SDL_FRect all = dst;
         all.w = dst.w * world->w / world_core;
         all.x = dst.x - (all.w - dst.w) / 2;
-        SDL_SetTextureScaleMode(world, SDL_SCALEMODE_LINEAR);     /* the same size or a few pixels off */
+        /* At window resolution it is at most a few pixels off. A smaller world is enlarged like the frame. */
+        int enlarge = k_world_lines[g_view.world] && world->h < dst.h;
+        SDL_SetTextureScaleMode(world, enlarge ? scale_mode() : SDL_SCALEMODE_LINEAR);
         SDL_RenderTexture(ren, world, NULL, &all);
     }
     SDL_SetTextureScaleMode(tex, scale_mode());

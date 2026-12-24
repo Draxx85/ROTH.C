@@ -1,5 +1,5 @@
 /* sdl_view.h - how the finished frame is shown in the window: full screen, picture shape, filter,
- * and whether the 3D world is drawn at window resolution.
+ * and the resolution of the 3D world.
  * The choices are kept in rothc.ini in the game directory; the game rewrites ROTH.INI itself. */
 #ifndef ROTH_SDL_VIEW_H
 #define ROTH_SDL_VIEW_H
@@ -8,7 +8,11 @@
 
 /* wide: the frame at 4:3 with more of the world at the sides of a wider window */
 enum { VIEW_SHAPE_WIDE, VIEW_SHAPE_4_3, VIEW_SHAPE_PIXELS, VIEW_SHAPE_STRETCH, VIEW_SHAPES };
-enum { VIEW_WORLD_HIGH, VIEW_WORLD_ORIGINAL, VIEW_WORLDS };
+/* high: as many lines as the window shows; a number: that many lines, scaled to the window */
+enum {
+    VIEW_WORLD_HIGH, VIEW_WORLD_1440, VIEW_WORLD_1080, VIEW_WORLD_720, VIEW_WORLD_480, VIEW_WORLD_ORIGINAL,
+    VIEW_WORLDS
+};
 enum { VIEW_FILTER_SHARP, VIEW_FILTER_SMOOTH, VIEW_FILTER_PIXELS, VIEW_FILTERS };
 
 struct sdl_view { int fullscreen, shape, filter, world; };
@@ -25,8 +29,8 @@ void sdl_view_poll(SDL_Window *win);
 /* Where to draw a frame meant to be shown as aspect_w:aspect_h in an out_w x out_h window. */
 SDL_FRect sdl_view_rect(int out_w, int out_h, int aspect_w, int aspect_h);
 
-/* The size to draw the world at: core_w x h is what a frame of this shape covers on screen now, w is more
- * when the world goes on at its sides. All 0 when the world is to stay as the game draws it. */
+/* The size to draw the world at: core_w x h has the proportions of a frame of this shape on screen now, w is
+ * more when the world goes on at its sides. All 0 when the world is to stay as the game draws it. */
 void sdl_view_world_size(SDL_Renderer *ren, int aspect_w, int aspect_h, int *w, int *core_w, int *h);
 
 /* Clear, draw the large world (if any), the frame over it and, for a moment after a change, the name of
