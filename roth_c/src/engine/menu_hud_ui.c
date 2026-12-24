@@ -1295,6 +1295,15 @@ static void mh_tile(int32_t x, int32_t y, uint32_t tile)
 #else
 #define SLIDER_UP_HOLD 1
 #endif
+static uint32_t box_text(uint8_t *text, uint32_t id)
+{
+#ifdef ROTH_STANDALONE
+    if (id >= MENU_OWN_TEXT)
+        return menu_own_text((char *)text, 0x50, id);
+#endif
+    return resolve_dbase100_text((uint32_t)(uintptr_t)text, 0x50, id, 0);
+}
+
 uint32_t show_message_box(uint32_t desc_in, uint32_t flags)
 {
     uint32_t *desc    = (uint32_t *)(uintptr_t)desc_in;
@@ -1332,7 +1341,7 @@ uint32_t show_message_box(uint32_t desc_in, uint32_t flags)
     uint32_t len;
 
     if (desc[0] != 0)
-        len = resolve_dbase100_text((uint32_t)(uintptr_t)cur, 0x50, desc[0], 0);
+        len = box_text(cur, desc[0]);
     else
         len = 1;
     cur += len;
@@ -1354,7 +1363,7 @@ uint32_t show_message_box(uint32_t desc_in, uint32_t flags)
                 if (flags & 0x400) { *cur = 0x20; len = 2; }
                 else               len = 1;
             } else {
-                len = resolve_dbase100_text((uint32_t)(uintptr_t)cur, 0x50, id, 0);
+                len = box_text(cur, id);
 #ifdef ROTH_STANDALONE
                 if (*(uint32_t *)(void *)(ent + 8) & MENU_ROW_KEY)
                     len = menu_append_key_name((char *)cur, len, *(uint32_t *)(void *)(ent + 8));

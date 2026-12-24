@@ -19,6 +19,9 @@ void sdl_view_load(const char *game_dir);
 /* Alt+Enter: full screen, F11: shape, Shift+F11: filter, Ctrl+F11: world. Returns 1 for events the game must not see. */
 int sdl_view_key(SDL_Window *win, const SDL_KeyboardEvent *key);
 
+/* Each round of the window loop: carry out what the game's Display menu asked for (host_view_option_*). */
+void sdl_view_poll(SDL_Window *win);
+
 /* Where to draw a frame meant to be shown as aspect_w:aspect_h in an out_w x out_h window. */
 SDL_FRect sdl_view_rect(int out_w, int out_h, int aspect_w, int aspect_h);
 

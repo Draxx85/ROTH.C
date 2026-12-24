@@ -3,6 +3,7 @@
 #ifdef ROTH_STANDALONE
 
 #include "sdl/sdl_view.h"
+#include "common.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -83,6 +84,75 @@ static void changed(const char *note)
     fclose(f);
 }
 
+enum { OPTION_FULLSCREEN, OPTION_SHAPE, OPTION_FILTER, OPTION_WORLD, OPTIONS };
+
+static void next_value(SDL_Window *win, int option)
+{
+    switch (option) {
+    case OPTION_FULLSCREEN:
+        if (!SDL_SetWindowFullscreen(win, !g_view.fullscreen)) {
+            fprintf(stderr, "[sdl] SDL_SetWindowFullscreen: %s\n", SDL_GetError());
+            return;
+        }
+        g_view.fullscreen = !g_view.fullscreen;
+        changed(g_view.fullscreen ? "Full screen" : "Window");
+        break;
+    case OPTION_SHAPE:
+        g_view.shape = (g_view.shape + 1) % VIEW_SHAPES;
+        changed(k_shape_note[g_view.shape]);
+        break;
+    case OPTION_FILTER:
+        g_view.filter = (g_view.filter + 1) % VIEW_FILTERS;
+        changed(k_filter_note[g_view.filter]);
+        break;
+    case OPTION_WORLD:
+        g_view.world = (g_view.world + 1) % VIEW_WORLDS;
+        changed(k_world_note[g_view.world]);
+        break;
+    }
+}
+
+/* The game thread asks, the window thread does it: only that one may touch the window. */
+static int s_polled, s_request;                  /* request: option + 1, 0 = none */
+
+void sdl_view_poll(SDL_Window *win)
+{
+    int request = __atomic_load_n(&s_request, __ATOMIC_SEQ_CST);
+    if (request) {
+        next_value(win, request - 1);
+        s_note = NULL;                           /* the menu shows it */
+        __atomic_store_n(&s_request, 0, __ATOMIC_SEQ_CST);
+    }
+    __atomic_store_n(&s_polled, 1, __ATOMIC_SEQ_CST);
+}
+
+int host_view_options(void)
+{
+    return __atomic_load_n(&s_polled, __ATOMIC_SEQ_CST) ? OPTIONS : 0;
+}
+
+void host_view_option_next(int option)
+{
+    __atomic_store_n(&s_request, option + 1, __ATOMIC_SEQ_CST);
+}
+
+int host_view_option_pending(void)
+{
+    return __atomic_load_n(&s_request, __ATOMIC_SEQ_CST) != 0;
+}
+
+int host_view_option_text(int option, char *text, int size)
+{
+    const char *value;
+    switch (option) {
+    case OPTION_FULLSCREEN: value = g_view.fullscreen ? "Full screen: on" : "Full screen: off"; break;
+    case OPTION_SHAPE:      value = k_shape_note[g_view.shape];   break;
+    case OPTION_FILTER:     value = k_filter_note[g_view.filter]; break;
+    default:                value = k_world_note[g_view.world];   break;
+    }
+    return (int)SDL_strlcpy(text, value, (size_t)size);
+}
+
 int sdl_view_key(SDL_Window *win, const SDL_KeyboardEvent *key)
 {
     static int enter_taken;                      /* the release belongs to the press we took */
@@ -97,27 +167,13 @@ int sdl_view_key(SDL_Window *win, const SDL_KeyboardEvent *key)
         if (!(key->mod & SDL_KMOD_ALT))
             return 0;
         enter_taken = 1;
-        if (SDL_SetWindowFullscreen(win, !g_view.fullscreen)) {
-            g_view.fullscreen = !g_view.fullscreen;
-            changed(g_view.fullscreen ? "Full screen" : "Window");
-        } else {
-            fprintf(stderr, "[sdl] SDL_SetWindowFullscreen: %s\n", SDL_GetError());
-        }
+        next_value(win, OPTION_FULLSCREEN);
         return 1;
     }
     if (key->scancode == SDL_SCANCODE_F11) {
-        if (key->down && !key->repeat) {
-            if (key->mod & SDL_KMOD_CTRL) {
-                g_view.world = (g_view.world + 1) % VIEW_WORLDS;
-                changed(k_world_note[g_view.world]);
-            } else if (key->mod & SDL_KMOD_SHIFT) {
-                g_view.filter = (g_view.filter + 1) % VIEW_FILTERS;
-                changed(k_filter_note[g_view.filter]);
-            } else {
-                g_view.shape = (g_view.shape + 1) % VIEW_SHAPES;
-                changed(k_shape_note[g_view.shape]);
-            }
-        }
+        if (key->down && !key->repeat)
+            next_value(win, key->mod & SDL_KMOD_CTRL    ? OPTION_WORLD
+                            : key->mod & SDL_KMOD_SHIFT ? OPTION_FILTER : OPTION_SHAPE);
         return 1;
     }
     return 0;

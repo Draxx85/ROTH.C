@@ -337,6 +337,8 @@ int sdl_present_run(int scale)
             }
         }
 
+        sdl_view_poll(win);
+
         /* M2: bring up in-process audio once the game thread's audio_init() has published the
          * /roth_audio ring (retriable no-op after it succeeds), and (env-gated) log the consumer
          * clock advancing. Runs on this main thread so the SDL audio thread inherits its blocked

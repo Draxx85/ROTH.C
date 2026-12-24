@@ -43,6 +43,10 @@ extern void (*g_os_resume_int3s)(void);
 void roth_unreachable(uint32_t canon);               /* fail-loud: LOGE(canon) + abort() */
 void host_flip_video_page(uint32_t eax);              /* flip_video_page 0x2e1e8 host present */
 void host_world_view_greyed(const uint8_t *lut);        /* the view was turned grey under a panel (hires.c) */
+int  host_view_options(void);                         /* how many window options there are, 0 without a window (sdl_view.c) */
+int  host_view_option_text(int option, char *text, int size);   /* the option and its value; returns the length */
+void host_view_option_next(int option);               /* ask the window for the option's next value */
+int  host_view_option_pending(void);                  /* it is not set yet */
 void host_world_view_drawn(void);                     /* the world of this frame is drawn, the UI is not yet (hires.c) */
 void host_blank_active_video_page(void);              /* blank_active_video_page 0x2e140 host body */
 int  roth_sprintf(char *dst, const char *fmt, ...);/* Watcom-faithful sprintf shim (0x27c53); returns chars written */

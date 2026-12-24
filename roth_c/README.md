@@ -104,8 +104,8 @@ Common switches:
 Keys for the window: **Alt+Enter** full screen, **F11** picture shape (wide: 4:3 with more of the 3D
 world at the sides; 4:3 like the original monitor; square pixels; fill the window), **Shift+F11** filter
 (sharp, smooth, raw pixels), **Ctrl+F11** 3D world at window resolution or as the original drew it. Text,
-menus and items keep their original pixels and proportions either way. The choices are kept in
-`rothc.ini` in the game directory.
+menus and items keep their original pixels and proportions either way. The same options are in the
+game under Settings, Display settings. The choices are kept in `rothc.ini` in the game directory.
 
 ## The dev viewer (optional)
 

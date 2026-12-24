@@ -9,7 +9,9 @@
  *   key_menu              0x2456d  shown again after each change until it is closed
  *   menu_append_key_name  0x24c55  " : <key>" after the row text
  *   menu_assign_key       0x25a1e  "press a key" box, then the new binding
- *   run_movie_menu        0x248b3  Intro, Credits, Making of */
+ *   run_movie_menu        0x248b3  Intro, Credits, Making of
+ *
+ * The Display menu, last in the settings, is new: the options of the window (sdl_view.c). */
 #include "engine.h"
 #include "common.h"
 #include "key_bindings.h"
@@ -24,7 +26,12 @@
 
 static uint32_t s_settings_menu[] = {                         /* 0x71cac */
     BOX(0x2f, ICON, 6),
-    ROW(0x12, 0), ROW(0x13, 0), ROW(0x2c, 0), ROW(0x6c, 0), ROW(0x30, 0), ROW(0x57, 0)
+    ROW(0x12, 0), ROW(0x13, 0), ROW(0x2c, 0), ROW(0x6c, 0), ROW(0x30, 0), ROW(0x57, 0),
+    ROW(MENU_OWN_TEXT, 0)                                     /* only counted when there is a window */
+};
+#define VIEW_ROW(option) ROW(MENU_OWN_TEXT + 1 + (option), 0)
+static uint32_t s_display_menu[] = {
+    BOX(MENU_OWN_TEXT, ICON, 0), VIEW_ROW(0), VIEW_ROW(1), VIEW_ROW(2), VIEW_ROW(3)
 };
 static uint32_t s_gamma_menu[] = {                            /* 0x71a54 */
     BOX(0x6c, ICON, 1), ROW(0x6b, 0x10000000u | MENU_ROW_GAMMA)
@@ -111,9 +118,35 @@ static void key_menu(void)
         ;
 }
 
+uint32_t menu_own_text(char *text, uint32_t size, uint32_t id)
+{
+    if (id != MENU_OWN_TEXT)
+        return (uint32_t)host_view_option_text((int)(id - MENU_OWN_TEXT - 1), text, (int)size) + 1;
+    strcpy(text, "Display settings");
+    return sizeof "Display settings";
+}
+
+/* Shown again after each change until it is closed. */
+static void display_menu(void)
+{
+    uint32_t choice;
+    s_display_menu[4] = (uint32_t)host_view_options();
+    while ((choice = show_box(s_display_menu, 0)) != 0) {
+        if (choice > s_display_menu[4])                       /* M returns a code of its own */
+            continue;
+        host_view_option_next((int)choice - 1);
+        uint16_t start = G16(VA_g_frame_tick_counter);        /* going full screen takes a moment */
+        while (host_view_option_pending() && (uint16_t)(G16(VA_g_frame_tick_counter) - start) < 140) {
+            update_frame_time_scale();
+            service_audio_sequence();
+        }
+    }
+}
+
 uint32_t run_settings_submenu(uint32_t default_ret)
 {
     for (;;) {
+        s_settings_menu[4] = host_view_options() != 0 ? 7 : 6;
         switch (show_box(s_settings_menu, 0)) {
         case 0: return default_ret;
         case 1: show_message_box((uint32_t)GADDR(VA_g_mouse_speed + 0x11c), 0x10); break;
@@ -125,6 +158,7 @@ uint32_t run_settings_submenu(uint32_t default_ret)
         case 4: gamma_menu(); break;
         case 5: show_message_box((uint32_t)GADDR(VA_g_choice_selected_index + 0x670), 0x10); break;
         case 6: key_menu(); break;
+        case 7: display_menu(); break;
         }
     }
 }
