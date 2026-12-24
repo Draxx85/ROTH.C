@@ -170,7 +170,7 @@ const struct hires_frame *hires_acquire(void)
     return i < 0 ? NULL : &s_frame[i];
 }
 
-int hires_ui_mask(const struct hires_frame *f, const uint8_t *pixels, uint8_t *ui)
+static int ui_mask(const struct hires_frame *f, const uint8_t *pixels, uint8_t *ui, int *area)
 {
     int w = f->sw, x1 = f->vx + f->vw, y1 = f->vy + f->vh, lit = 0, kept = 0;
     memset(ui, 0xff, (size_t)w * f->sh);
@@ -200,7 +200,6 @@ int hires_ui_mask(const struct hires_frame *f, const uint8_t *pixels, uint8_t *u
 
     /* The black inside of a panel over a black part of the world matches too. Such an area is closed off
      * by UI and has nothing but black in it: join connected world pixels and drop the ones without light. */
-    static int area[ROTH_FB_MAX];
     enum { SEEN = 1 };
     for (int y = f->vy; y < y1; y++)
         for (int i = y * w + f->vx, end = y * w + x1; i < end; i++) {
@@ -224,6 +223,43 @@ int hires_ui_mask(const struct hires_frame *f, const uint8_t *pixels, uint8_t *u
     for (int i = 0, n = w * f->sh; i < n; i++)
         ui[i] = ui[i] == SEEN ? 0 : 0xff;
     return 1;
+}
+
+int hires_ui_mask(const struct hires_frame *f, const uint8_t *pixels, uint8_t *ui)
+{
+    static int area[ROTH_FB_MAX];
+    return ui_mask(f, pixels, ui, area);
+}
+
+/* Game thread, for a screenshot: the finished frame with its large world, as the window shows it but without
+ * filtering. NULL if there is no large world. To be freed. */
+uint8_t *host_large_picture(uint32_t *w, uint32_t *h)
+{
+    const uint8_t *pixels = (const uint8_t *)(uintptr_t)(uint32_t)G32(VA_g_framebuffer_ptr);
+    const struct hires_frame *f = s_flipped < 0 ? NULL : &s_frame[s_flipped];
+    if (f == NULL || f->sw != G32(VA_g_screen_pitch) || f->sh != G32(VA_g_screen_height))
+        return NULL;
+    size_t small = (size_t)f->sw * f->sh, large = (size_t)f->w * f->h;
+    uint8_t *out = malloc(large), *ui = malloc(small);
+    int *area = malloc(small * sizeof *area);
+    if (out && ui && area && ui_mask(f, pixels, ui, area)) {
+        int side = (f->w - f->core_w) / 2;
+        memcpy(out, f->pixels, large);
+        for (int y = 0; y < f->h; y++)
+            for (int x = 0; x < f->core_w; x++) {
+                int i = y * f->sh / f->h * f->sw + x * f->sw / f->core_w;
+                if (ui[i])
+                    out[(size_t)y * f->w + side + x] = pixels[i];
+            }
+        *w = (uint32_t)f->w;
+        *h = (uint32_t)f->h;
+    } else {
+        free(out);
+        out = NULL;
+    }
+    free(ui);
+    free(area);
+    return out;
 }
 
 #endif /* ROTH_STANDALONE */

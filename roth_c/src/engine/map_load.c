@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "common.h"
+#include "view_tables.h"
 #include "os_api.h"      /* os_dpmi_free_descriptor (free_dpmi_selector 0x2f772 -> c2 contract) */
 
 /* ======================================================================================
@@ -423,6 +424,9 @@ uint32_t load_raw_map_file(uint32_t name)
     reset_item_pickup_lock();                         /* re-point 0x18003 */
     G32(VA_g_screen_backup_handle + 0x8) = (int32_t)0x80808080;
     G32(VA_g_reflection_view_count) = 0;
+#ifdef ROTH_STANDALONE
+    view_mirrors_forget();
+#endif
     G8(VA_g_render_active)  = 0;
     G32(VA_g_render_target_secondary_size + 0x4) = 0;
     init_door_pool();                                 /* re-point 0x3d433 */

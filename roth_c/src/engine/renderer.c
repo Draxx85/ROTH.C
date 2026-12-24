@@ -2,6 +2,7 @@
  * against the originals by oracle.c. Each is a candidate "lift". */
 #include "common.h"   /* GADDR + G8/G16/G32 + shared lift machinery (was inline here) */
 #include "view_tables.h"
+#include <math.h>
 #include <string.h>
 
 /* int3 suspend/resume hooks: NULL in the oracle (no live-swap), set by the host's lift_install. */
@@ -4002,11 +4003,11 @@ static uint32_t clip_interp_vertex(uint32_t esi, uint32_t ebx, uint32_t edi, int
         if (esiW != ebxW) {                                /* 0x3b618 */
             G16(VA_g_floorceil_step_b + 0x3a) = (uint16_t)ebxW;                 /* orig ebx.W */
             int16_t cEbxW;
-            if (ebxW < 16) { P16(ebx + 4) = 16; cEbxW = 16; }   /* near-clip clamp, IN PLACE */
+            if (ebxW < VIEW_NEAR >> 8) { P16(ebx + 4) = cEbxW = VIEW_NEAR >> 8; }   /* near-clip clamp, IN PLACE */
             else cEbxW = ebxW;
             G16(VA_g_floorceil_step_b + 0x34) = (uint16_t)cEbxW;
             G16(VA_g_floorceil_step_b + 0x38) = (uint16_t)esiW;
-            int16_t cEsiW = (esiW < 16) ? 16 : esiW;
+            int16_t cEsiW = (esiW < VIEW_NEAR >> 8) ? VIEW_NEAR >> 8 : esiW;
             G16(VA_g_floorceil_step_b + 0x30) = (uint16_t)cEsiW;
             if (cEsiW != cEbxW) {                          /* 0x3b65d */
                 /* dword reads pick up the word-written value | stale hi-16 from shared obj3 */
@@ -4820,6 +4821,27 @@ static int wide_next(struct wide_pieces *p)
 }
 #endif
 
+#ifdef ROTH_STANDALONE
+/* Where a wall is cut. The game cuts a wall that passes the player at a fixed distance, and an end that is then
+ * further out than 16382 pixels is moved in, which bends the wall. In a large view that happens to walls near
+ * by. There a wall is cut where it leaves the view instead, and floors, ceilings and textures use that place. */
+struct wall_cut {
+    int32_t  depth[2];                                       /* of the left and the right end, 8.8 */
+    uint32_t at[2];                                          /* place along the wall, 0 to 65536 */
+    int32_t  right_y[2];                                     /* top and bottom of the right end, from the middle of the view */
+    uint8_t  cut[2];                                         /* the end is cut */
+    uint8_t  corner[2];                                      /* the wall goes on behind the player: floors need the corner there */
+};
+static struct wall_cut  g_wall_cuts[0x1000];                 /* by the place of the wall in the list: walls are 20 bytes */
+static struct wall_cut *g_wall_cut;                          /* of the wall being drawn */
+
+static struct wall_cut *wall_cut_of(uint32_t wall)
+{
+    struct wall_cut *c = &g_wall_cuts[(wall & 0xffffu) >> 4];
+    return g_view_cut_walls && (c->cut[0] | c->cut[1]) ? c : NULL;
+}
+#endif
+
 /* The shared WALL BODY (0x36b68) — entered by BOTH the wall driver draw_world_surface_spans (0x36b39,
  * after its prelude) AND rasterize_world_spans_scanline's wall path (0x366cb, after the texcoord setup).
  * Factored out so both share it. Reads its selectors from globals + the wall texcoord/extent globals the caller's
@@ -4925,6 +4947,13 @@ static void wall_body_36b68(uint32_t ecx_entry, int set_8a334)
         G16(VA_g_span_round_half + 0x14) = (uint16_t)v5e;
         G16(VA_g_span_round_half + 0x16) = (uint16_t)v66;
         int16_t d = (int16_t)(v66 - v5e);
+#ifdef ROTH_STANDALONE
+        if (g_wall_cut != NULL) {
+            if (g_wall_cut->cut[0]) G16(VA_g_span_round_half + 0x14) = (uint16_t)((g_wall_cut->depth[0] + 0x80) >> 8);
+            if (g_wall_cut->cut[1]) G16(VA_g_span_round_half + 0x16) = (uint16_t)((g_wall_cut->depth[1] + 0x80) >> 8);
+            G16(VA_g_span_texV_accum + 0x4) = (uint16_t)(((uint64_t)(uint16_t)G16(VA_g_wall_proj_y3 + 0x8) * g_wall_cut->at[0]) >> 16);
+        } else
+#endif
         if (d < 0) {                                         /* 0x36d2d (966<95e) */
             int16_t s14 = (int16_t)(0x10 - v66);
             if (s14 != 0 && v66 < 0x11) {
@@ -4949,11 +4978,22 @@ static void wall_body_36b68(uint32_t ecx_entry, int set_8a334)
          * real perspective dividend is patched in, read LIVE from the code). DX:AX = (imm&0xffff)<<16. */
         uint32_t ecxv = ((uint32_t)G16(VA_g_span_shade_dividend_default) << 16) / (uint16_t)G16(VA_g_span_round_half + 0x14);
         uint32_t eaxv = ((uint32_t)G16(VA_g_span_shade_dividend2_default) << 16) / (uint16_t)G16(VA_g_span_round_half + 0x16);
+#ifdef ROTH_STANDALONE
+        if (g_wall_cut != NULL) {
+            if (g_wall_cut->cut[0]) ecxv = (uint32_t)(((uint64_t)(uint16_t)G16(VA_g_span_shade_dividend_default) << 24) / (uint32_t)g_wall_cut->depth[0]);
+            if (g_wall_cut->cut[1]) eaxv = (uint32_t)(((uint64_t)(uint16_t)G16(VA_g_span_shade_dividend2_default) << 24) / (uint32_t)g_wall_cut->depth[1]);
+            while ((ecxv | eaxv) & ~0x7fffu) { ecxv >>= 1; eaxv >>= 1; }   /* too close for 16 bits; only their ratio counts */
+        }
+#endif
         G16(VA_g_span_round_half + 0x1a) = (uint16_t)eaxv;
         G32(VA_g_texstep_step_stale_b) = (uint32_t)(int32_t)(int16_t)((uint16_t)eaxv - (uint16_t)ecxv);   /* sub eax,ecx; cwde; SMC */
         G32(VA_g_span_texV_accum + 0x10) = (uint32_t)((int32_t)(ecxv & 0xffffu) * (int32_t)(uint16_t)G16(VA_g_wall_segment_width));  /* ecx*width */
         if (G8(VA_g_world_surface_draw_flags) & 8) {
             uint16_t sub = (uint16_t)((int16_t)G16(VA_g_wall_proj_y3 + 0x8) - (int16_t)G16(VA_g_span_texV_accum + 0x4));
+#ifdef ROTH_STANDALONE
+            if (g_wall_cut != NULL)
+                sub = (uint16_t)((((uint64_t)(uint16_t)G16(VA_g_wall_proj_y3 + 0x8) * g_wall_cut->at[1]) >> 16) - (uint16_t)G16(VA_g_span_texV_accum + 0x4));
+#endif
             uint32_t e = (uint32_t)(uint16_t)G16(VA_g_span_round_half + 0x1a) * sub;             /* 8a330 * (956-8a2f4) */
             if ((int16_t)G16(VA_g_span_texV_accum + 0x6) != 0)
                 e = (uint32_t)(((uint64_t)e * (uint16_t)G16(VA_g_span_texV_accum + 0x6)) / (uint16_t)G16(VA_g_span_round_half + 0x8));
@@ -5520,6 +5560,33 @@ uint32_t render_parallax_sky_columns(uint32_t edi, uint32_t ecx, uint32_t esi, u
     #define INC_BH(b) ((b) = (uint16_t)(((b) & 0x00ff) | (((((b) >> 8) + 1) & 0xff) << 8)))
     #define WR(off, v) (*(uint8_t *)(uintptr_t)(es_base + (uint32_t)(off)) = (uint8_t)(v))
     #define RD(b)      (*(uint8_t *)(uintptr_t)(fs_base + (uint16_t)(b)))
+
+#ifdef ROTH_STANDALONE
+    /* The game shows a row of the sky on each row of the view, or on two. In a large view the sky would get small. */
+    if (g_view_sky_step != 0) {
+        /* f12 counts from the middle of the view, which shows row 100 */
+        int32_t top = ((int16_t)G16(VA_g_floor_tex_caps + 0x44) - 100) * (G8(VA_g_render_double_scanline_flag) != 0 ? 2 : 1);
+        int64_t first = (int64_t)(100 + (int32_t)blk[0]) * 65536 + (int64_t)top * g_view_sky_step;
+        do {
+            int32_t rows = (int16_t)(f4 >> 16);
+            if (rows > 0) {
+                uint8_t column = (uint8_t)(G8(VT_COLUMN_ANGLES + colidx) - fC);
+                uint32_t to = edi;
+                int64_t at = first;
+                if (rows > (int16_t)f16) rows = (int16_t)f16;
+                for (rows++; rows > 0; rows--, to += stride, at += g_view_sky_step) {
+                    int64_t row = at < 0 ? 0 : at >> 16;
+                    if (row > f10) row = f10;
+                    WR(to, RD((uint16_t)((row << 8) | column)));
+                }
+            }
+            edi = (uint32_t)((int32_t)edi + f_dir);
+            f4 += f8;
+            colidx++;
+        } while (--colcount > 0);
+        return f8;
+    }
+#endif
 
     /* ===== DOUBLE-scanline variant (0x38eff): each texture row -> two adjacent screen rows ===== */
     if (G8(VA_g_render_double_scanline_flag) != 0) {                                         /* 0x38e0d -> 0x38eff */
@@ -7212,7 +7279,7 @@ void walk_visible_sectors(void)
 
         for (;;) {                                     /* 0x29508 portal-walk loop */
             G8(VA_g_render_sector_walk_mode + 0x6) = 0; G8(VA_g_render_sector_walk_mode + 0x5) = 2; G8(VA_g_render_sector_walk_mode + 0x4) = 3;
-            G32(VA_g_view_clip_plane) = 0x1000;                     /* g_view_clip_plane */
+            G32(VA_g_view_clip_plane) = VIEW_NEAR;                  /* g_view_clip_plane */
             int32_t wl = (int32_t)(int16_t)G16(VA_g_view_bound_left);
             G32(VA_g_map_geometry_selector + 0x4) = wl; G16(VA_g_wall_proj_y3 + 0xa) = (uint16_t)wl;   /* work-left  = sext view_bound_left  */
             int32_t wr = (int32_t)(int16_t)G16(VA_g_view_bound_right);
@@ -7244,7 +7311,7 @@ void walk_visible_sectors(void)
             }
         }
         /* 0x295a1 final pass: one clip in pass-kind 1 (CF ignored) */
-        G8(VA_g_render_sector_walk_mode + 0x5) = 1; G8(VA_g_render_sector_walk_mode + 0x4) = 3; G32(VA_g_view_clip_plane) = 0x1000;
+        G8(VA_g_render_sector_walk_mode + 0x5) = 1; G8(VA_g_render_sector_walk_mode + 0x4) = 3; G32(VA_g_view_clip_plane) = VIEW_NEAR;
         { int32_t wl = (int32_t)(int16_t)G16(VA_g_view_bound_left);
           G32(VA_g_map_geometry_selector + 0x4) = wl; G16(VA_g_wall_proj_y3 + 0xa) = (uint16_t)wl;
           int32_t wr = (int32_t)(int16_t)G16(VA_g_view_bound_right);
@@ -7281,7 +7348,7 @@ void walk_visible_sectors(void)
                   w += 0xc; k = (uint8_t)(k - 1);
               } while ((int8_t)k > 0); }
             if (maxX >= (int32_t)0xffffec00 && minX <= 0x1400 &&   /* frustum gate */
-                maxD >  0x1000          && minD <= 0x1000) {
+                maxD >  VIEW_NEAR && minD <= VIEW_NEAR) {
                 /* pass 2: clip each wall edge to depth 0x1000, accumulate clipped view-X [cMinX,cMaxX] */
                 int32_t cMaxX = (int32_t)0x80000000u, cMinX = 0x7fffffff;
                 { uint32_t w = ES16(sec + 0xe); uint8_t k = ES8(sec + 0xd);
@@ -7289,21 +7356,21 @@ void walk_visible_sectors(void)
                       uint32_t diB = ES16(w + 2); int32_t depthB = GS32(diB + 4);
                       uint32_t diA = ES16(w);     int32_t depthA = GS32(diA + 4);
                       int32_t clippedX; int emit = 1;
-                      if (depthA == 0x1000) {
+                      if (depthA == VIEW_NEAR) {
                           clippedX = GS32(diA);                    /* vtxA on the near plane */
-                      } else if (depthA < 0x1000) {                /* A in front of near */
-                          if (depthB <= 0x1000) emit = 0;          /* both in front -> skip */
+                      } else if (depthA < VIEW_NEAR) {                /* A in front of near */
+                          if (depthB <= VIEW_NEAR) emit = 0;          /* both in front -> skip */
                           else {
                               int32_t den = depthB - depthA;
-                              int32_t numf = 0x1000 - depthA;
+                              int32_t numf = VIEW_NEAR - depthA;
                               int32_t dx = GS32(diB) - GS32(diA);  /* viewX_B - viewX_A */
                               clippedX = (int32_t)(((int64_t)numf * (int64_t)dx) / (int64_t)den) + GS32(diA);
                           }
                       } else {                                     /* A beyond near (depthA>0x1000) */
-                          if (depthB >= 0x1000) emit = 0;          /* both beyond -> skip */
+                          if (depthB >= VIEW_NEAR) emit = 0;          /* both beyond -> skip */
                           else {
                               int32_t den = depthA - depthB;
-                              int32_t numf = 0x1000 - depthB;
+                              int32_t numf = VIEW_NEAR - depthB;
                               int32_t dx = GS32(diA) - GS32(diB);  /* viewX_A - viewX_B */
                               clippedX = (int32_t)(((int64_t)numf * (int64_t)dx) / (int64_t)den) + GS32(diB);
                           }
@@ -7319,11 +7386,11 @@ void walk_visible_sectors(void)
                 volatile uint8_t *slot = (volatile uint8_t *)GADDR(VA_g_visible_extent_list) + (uintptr_t)cnt * 6u;
                 *(volatile uint16_t *)(slot + 0) = (uint16_t)sec;          /* entry+0 = sector ptr */
                 int32_t scale = (int32_t)G32(VA_g_view_params_block + 0xc), center = (int32_t)G32(VA_g_span_src_wrap_reoffset + 0x24);
-                int32_t pr = (int32_t)(((int64_t)cMinX * (int64_t)scale) / (int64_t)0x1000) + center;
+                int32_t pr = (int32_t)(((int64_t)cMinX * (int64_t)scale) / (int64_t)VIEW_NEAR) + center;
                 if (pr < (int32_t)G32(VA_g_map_geometry_selector + 0x8)) {                          /* jge work-right -> skip emit */
                     if (pr < (int32_t)G32(VA_g_map_geometry_selector + 0x4)) pr = (int32_t)G32(VA_g_map_geometry_selector + 0x4);   /* clamp to work-left */
                     *(volatile uint16_t *)(slot + 2) = (uint16_t)pr;       /* entry+2 = screenLeft */
-                    int32_t pl = (int32_t)(((int64_t)cMaxX * (int64_t)scale) / (int64_t)0x1000) + center;
+                    int32_t pl = (int32_t)(((int64_t)cMaxX * (int64_t)scale) / (int64_t)VIEW_NEAR) + center;
                     if (pl > (int32_t)G32(VA_g_map_geometry_selector + 0x4)) {                      /* jle work-left -> skip emit */
                         if (pl > (int32_t)G32(VA_g_map_geometry_selector + 0x8)) pl = (int32_t)G32(VA_g_map_geometry_selector + 0x8);  /* clamp to work-right */
                         if ((uint16_t)pr != (uint16_t)pl) {                /* degenerate (L==R) -> skip emit */
@@ -7373,6 +7440,75 @@ void record_portal_clip_entry(uint32_t si, uint32_t di, uint32_t es_base)
     #undef ES16
 }
 
+#ifdef ROTH_STANDALONE
+/* Cut the wall at `wall` where it leaves the view. Its ends have been projected as the game does it. */
+static void cut_wall(uint32_t wall, uint32_t fs_base)
+{
+    #define FS16(o) (*(volatile uint16_t *)(uintptr_t)(fs_base + (uint32_t)(o)))
+    #define FS32(o) (*(volatile int32_t  *)(uintptr_t)(fs_base + (uint32_t)(o)))
+    struct wall_cut *c = &g_wall_cuts[(wall & 0xffffu) >> 4];
+    const double x[2] = { FS32(wall + 8), FS32(wall + 0x1c) }, z[2] = { FS32(wall + 0xc), FS32(wall + 0x20) };
+    const double scale = G32(VA_g_view_params_block + 0xc), yscale = G32(VA_g_perspective_scale);
+    const int32_t middle = G32(VA_g_span_src_wrap_reoffset + 0x24), middle_y = (int16_t)G16(VA_g_span_src_wrap_reoffset + 0x28);
+    const int32_t w = (uint16_t)G16(VA_g_render_width), side[2] = { middle + w / 8, w + w / 8 - middle };   /* a little outside the view */
+    const double top = G32(VA_g_vertex_selector + 0x8), bottom = G32(VA_g_vertex_selector + 0xc);
+    double at[2] = { 0, 1 };
+    int plane[2] = { 0, 0 };                                 /* 0 near, 1 left, 2 right */
+
+    memset(c, 0, sizeof *c);
+    c->at[1] = 65536;
+    if (FS16(wall) == 0x8000)
+        return;
+    for (int e = 0; e < 2; e++) {
+        c->corner[e] = z[e] < VIEW_NEAR;
+        c->cut[e] = z[e] < 0x1100 || fabs(x[e] * scale) > 0x3ffe * z[e];     /* closer than 17 needs the finer depth */
+    }
+    if (!(c->cut[0] | c->cut[1]))
+        return;
+    /* inside where not negative, at both ends: in front, right of the left side, left of the right side */
+    for (int p = 0; p < 3; p++) {
+        double f[2];
+        for (int e = 0; e < 2; e++)
+            f[e] = p == 0 ? z[e] - VIEW_NEAR : side[p - 1] * z[e] + (p == 1 ? x[e] : -x[e]) * scale;
+        if (f[0] < 0 && f[1] < 0)
+            goto unseen;
+        double t = f[0] / (f[0] - f[1]);
+        if (f[0] < 0 && c->cut[0] && t > at[0]) at[0] = t, plane[0] = p;
+        if (f[1] < 0 && c->cut[1] && t < at[1]) at[1] = t, plane[1] = p;
+    }
+    if (at[0] >= at[1]) {
+unseen: memset(c, 0, sizeof *c);
+        return;
+    }
+    for (int e = 0; e < 2; e++) {
+        if (!c->cut[e])
+            continue;
+        double depth = z[0] + (z[1] - z[0]) * at[e], px = (x[0] + (x[1] - x[0]) * at[e]) * scale / depth;
+        c->depth[e] = (int32_t)(depth + 0.5);
+        c->at[e] = (uint32_t)(at[e] * 65536 + 0.5);
+        c->corner[e] &= plane[e] != 0;
+        FS16(wall + 2 * e) = (uint16_t)(middle + (plane[e] == 1 ? -side[0] : plane[e] == 2 ? side[1] : clamp_screen_3ffe((int32_t)px)));
+        FS16(wall + 0x12) |= e ? 8 : 4;
+        if (e == 0) {
+            FS16(wall + 4) = (uint16_t)clamp_screen_3ffe((int32_t)(top * yscale / depth) + middle_y);
+            FS16(wall + 6) = (uint16_t)clamp_screen_3ffe((int32_t)(bottom * yscale / depth) + middle_y);
+        } else {
+            c->right_y[0] = clamp_screen_3ffe((int32_t)(top * yscale / depth));
+            c->right_y[1] = clamp_screen_3ffe((int32_t)(bottom * yscale / depth));
+        }
+    }
+    #undef FS16
+    #undef FS32
+}
+static int32_t cut_depth(uint32_t wall, int end)             /* of an end the game marked as cut */
+{
+    const struct wall_cut *c = wall_cut_of(wall);
+    return c != NULL && c->cut[end] ? c->depth[end] : VIEW_NEAR;
+}
+#else
+#define cut_depth(wall, end) 0x1000
+#endif
+
 /* build_sector_render_tree_recursive (0x29830) — recursive portal traversal that builds the per-frame
  * projected sector/wall NODE ARENA (the spine of draw-list assembly). For sector ESI it allocates a 10-byte
  * header node (cursor 0x852ee) + a run of 0x14-byte wall nodes (cursor 0x852ce), copies each wall's GS
@@ -7396,7 +7532,17 @@ void build_sector_render_tree_recursive(uint32_t esi, uint32_t fs_base, uint32_t
     #define FS32(o) (*(volatile int32_t  *)(uintptr_t)(fs_base + (uint32_t)(o)))
     #define GS32(o) (*(volatile int32_t  *)(uintptr_t)(gs_base + (uint32_t)(o)))
 
+#ifdef ROTH_STANDALONE
+    if (!g_view_shared_lists)                                /* the shared lists end where they meet */
+#endif
     if ((uint16_t)G16(VA_g_vertex_selector + 0x24) >= 0xc65) return;             /* 0x29830 sector-count cap -> plain ret */
+#ifdef ROTH_STANDALONE
+    if (g_view_shared_lists) {
+        uint32_t visit = VISITS_END - 0xau * (G16(VA_g_vertex_selector + 0x24) + 1u);
+        if (visit < (uint32_t)G16(VA_g_vertex_selector + 0x2) + 0xa) return;
+        G16(VA_g_vertex_selector + 0x22) = (uint16_t)visit;
+    }
+#endif
     G16(VA_g_vertex_selector + 0x20) = (uint16_t)(G16(VA_g_vertex_selector + 0x20) + 1);             /* depth++ */
     uint32_t hdr = (uint16_t)G16(VA_g_vertex_selector + 0x22);                   /* di = FS header cursor */
     uint16_t parent = (uint16_t)G16(VA_g_vertex_selector + 0x18);                /* ax = parent id */
@@ -7417,7 +7563,14 @@ void build_sector_render_tree_recursive(uint32_t esi, uint32_t fs_base, uint32_t
         /* ---- first visit: claim a wall-node block + record + project ---- */
         FS16(hdr) = 0;
         uint32_t ebx = (uint16_t)G16(VA_g_vertex_selector + 0x2);               /* FS wall-node byte cursor */
-        if (ebx >= 0x7ce0) { G16(VA_g_vertex_selector + 0x20) = (uint16_t)(G16(VA_g_vertex_selector + 0x20) - 1); return; }  /* 0x29dc6 overflow bail */
+        uint32_t full = 0x7ce0;
+#ifdef ROTH_STANDALONE
+        if (g_view_shared_lists) {
+            uint32_t end = hdr < WALLS_END ? hdr : WALLS_END, need = 8 + (ES8(esi + 0xd) + 1u) * 0x14;
+            full = end > need ? end - need : 0;
+        }
+#endif
+        if (ebx >= full) { G16(VA_g_vertex_selector + 0x20) = (uint16_t)(G16(VA_g_vertex_selector + 0x20) - 1); return; }  /* 0x29dc6 overflow bail */
         ebx += 8;
         ES16(esi + 4) = (uint16_t)ebx;                       /* es:[esi+4] = wall base (visited back-ref) */
         uint8_t wallcount = ES8(esi + 0xd);
@@ -7492,22 +7645,22 @@ void build_sector_render_tree_recursive(uint32_t esi, uint32_t fs_base, uint32_t
         do {
             int32_t depth = FS32(pbx + 0xc);
             int both_behind = 0;
-            if (depth < 0x1000) {                            /* 0x29b3b: this wall behind near plane */
-                if (FS32(pbx + 0x20) < 0x1000) {             /* next also behind -> 0x29cc0 sentinel */
+            if (depth < VIEW_NEAR) {                         /* 0x29b3b: this wall behind near plane */
+                if (FS32(pbx + 0x20) < VIEW_NEAR) {             /* next also behind -> 0x29cc0 sentinel */
                     FS16(pbx) = 0x8000;
                     both_behind = 1;
                 } else {                                     /* 0x29b49: interp X at near plane */
-                    int32_t num = 0x1000 - depth;
+                    int32_t num = VIEW_NEAR - depth;
                     int32_t dx  = FS32(pbx + 0x1c) - FS32(pbx + 8);
                     int32_t den = FS32(pbx + 0x20) - depth;
                     int32_t vx  = (int32_t)(((int64_t)num * (int64_t)dx) / (int64_t)den) + FS32(pbx + 8);
-                    FS16(pbx)     = (uint16_t)clamp_screen_3ffe(proj64(vx, Xscale, 0x1000, Xcenter));
-                    FS16(pbx + 4) = (uint16_t)clamp_screen_3ffe(proj64(G32(VA_g_vertex_selector + 0x8), Pscale, 0x1000, Ycenter));
-                    FS16(pbx + 6) = (uint16_t)clamp_screen_3ffe(proj64(G32(VA_g_vertex_selector + 0xc), Pscale, 0x1000, Ycenter));
+                    FS16(pbx)     = (uint16_t)clamp_screen_3ffe(proj64(vx, Xscale, VIEW_NEAR, Xcenter));
+                    FS16(pbx + 4) = (uint16_t)clamp_screen_3ffe(proj64(G32(VA_g_vertex_selector + 0x8), Pscale, VIEW_NEAR, Ycenter));
+                    FS16(pbx + 6) = (uint16_t)clamp_screen_3ffe(proj64(G32(VA_g_vertex_selector + 0xc), Pscale, VIEW_NEAR, Ycenter));
                     FS16(pbx + 0x12) |= 4;
                 }
             } else {                                         /* depth >= 0x1000: in front */
-                if (pch != 0 && FS32(pbx - 8) >= 0x1000)      /* prev wall in front -> share edge */
+                if (pch != 0 && FS32(pbx - 8) >= VIEW_NEAR && !(FS16(pbx - 2) & 8))      /* prev wall in front -> share edge */
                     FS16(pbx) = FS16(pbx - 0x12);
                 else                                         /* 0x299e8 normal X */
                     FS16(pbx) = (uint16_t)clamp_screen_3ffe(proj64(FS32(pbx + 8), Xscale, depth, Xcenter));
@@ -7515,19 +7668,22 @@ void build_sector_render_tree_recursive(uint32_t esi, uint32_t fs_base, uint32_t
                 FS16(pbx + 6) = (uint16_t)clamp_screen_3ffe(proj64(G32(VA_g_vertex_selector + 0xc), Pscale, depth, Ycenter));
             }
             if (!both_behind) {                              /* 0x29a7a: next-edge (+2) projection */
-                if (FS32(pbx + 0x20) < 0x1000) {             /* next behind near -> 0x29c04 interp */
-                    int32_t num = 0x1000 - FS32(pbx + 0x20);
+                if (FS32(pbx + 0x20) < VIEW_NEAR) {             /* next behind near -> 0x29c04 interp */
+                    int32_t num = VIEW_NEAR - FS32(pbx + 0x20);
                     int32_t dx  = FS32(pbx + 8) - FS32(pbx + 0x1c);
                     int32_t den = FS32(pbx + 0xc) - FS32(pbx + 0x20);
                     int32_t vx  = (int32_t)(((int64_t)num * (int64_t)dx) / (int64_t)den) + FS32(pbx + 0x1c);
-                    FS16(pbx + 2)    = (uint16_t)clamp_screen_3ffe(proj64(vx, Xscale, 0x1000, Xcenter));
-                    FS16(pbx + 0x18) = (uint16_t)clamp_screen_3ffe(proj64(G32(VA_g_vertex_selector + 0x8), Pscale, 0x1000, Ycenter));
-                    FS16(pbx + 0x1a) = (uint16_t)clamp_screen_3ffe(proj64(G32(VA_g_vertex_selector + 0xc), Pscale, 0x1000, Ycenter));
+                    FS16(pbx + 2)    = (uint16_t)clamp_screen_3ffe(proj64(vx, Xscale, VIEW_NEAR, Xcenter));
+                    FS16(pbx + 0x18) = (uint16_t)clamp_screen_3ffe(proj64(G32(VA_g_vertex_selector + 0x8), Pscale, VIEW_NEAR, Ycenter));
+                    FS16(pbx + 0x1a) = (uint16_t)clamp_screen_3ffe(proj64(G32(VA_g_vertex_selector + 0xc), Pscale, VIEW_NEAR, Ycenter));
                     FS16(pbx + 0x12) |= 8;
                 } else {                                     /* 0x29a88 normal +2 */
                     FS16(pbx + 2) = (uint16_t)clamp_screen_3ffe(proj64(FS32(pbx + 0x1c), Xscale, FS32(pbx + 0x20), Xcenter));
                 }
             }
+#ifdef ROTH_STANDALONE
+            if (g_view_cut_walls) cut_wall(pbx, fs_base);
+#endif
             pbx += 0x14;
             pch = (uint8_t)(pch + 1);
             pcl = (uint8_t)(pcl - 1);
@@ -7535,7 +7691,7 @@ void build_sector_render_tree_recursive(uint32_t esi, uint32_t fs_base, uint32_t
 
         /* 0x29ac0: closing node Y projection (depth clamped to >= 0x1000) */
         int32_t cd = FS32(pbx + 0xc);
-        if (cd <= 0x1000) cd = 0x1000;
+        if (cd <= VIEW_NEAR) cd = VIEW_NEAR;
         FS16(pbx + 4) = (uint16_t)clamp_screen_3ffe(proj64(G32(VA_g_vertex_selector + 0x8), Pscale, cd, Ycenter));
         FS16(pbx + 6) = (uint16_t)clamp_screen_3ffe(proj64(G32(VA_g_vertex_selector + 0xc), Pscale, cd, Ycenter));
     }
@@ -8289,10 +8445,10 @@ void compute_face_span_extents(uint32_t esi, uint32_t ebx, uint16_t es, uint16_t
 
     /* 4 projections: A=eaxv, B=edxv; divisor ecx1 (fs:[bx+0xc] or 0x1000) then ecx2 (fs:[bx+0x20] or 0x1000) */
     int32_t scale = (int32_t)G32(VA_g_perspective_scale), center = (int32_t)G32(VA_g_span_src_wrap_reoffset + 0x28);
-    int32_t ecx1 = (FS16(ebx + 0x12) & 4) ? 0x1000 : (int32_t)FS32(ebx + 0xc);
+    int32_t ecx1 = (FS16(ebx + 0x12) & 4) ? cut_depth(ebx, 0) : (int32_t)FS32(ebx + 0xc);
     G16(VA_g_map_geometry_selector + 0x1c) = (uint16_t)clamp_screen_3ffe(proj64(eaxv, scale, ecx1, center));
     G16(VA_g_map_geometry_selector + 0x18) = (uint16_t)clamp_screen_3ffe(proj64(edxv, scale, ecx1, center));
-    int32_t ecx2 = (FS16(ebx + 0x12) & 8) ? 0x1000 : (int32_t)FS32(ebx + 0x20);
+    int32_t ecx2 = (FS16(ebx + 0x12) & 8) ? cut_depth(ebx, 1) : (int32_t)FS32(ebx + 0x20);
     G16(VA_g_map_geometry_selector + 0x1e) = (uint16_t)clamp_screen_3ffe(proj64(eaxv, scale, ecx2, center));
     G16(VA_g_map_geometry_selector + 0x1a) = (uint16_t)clamp_screen_3ffe(proj64(edxv, scale, ecx2, center));
     #undef ES8
@@ -8366,6 +8522,59 @@ void emit_world_span_record(uint16_t es, uint16_t fs, uint16_t gs)
     #undef SP16
 }
 
+/* the span record of the wall at `wall`, with the place where it is cut */
+static void draw_wall_span(uint32_t wall, uint16_t es, uint16_t fs, uint16_t gs)
+{
+#ifdef ROTH_STANDALONE
+    g_wall_cut = wall_cut_of(wall);
+    emit_world_span_record(es, fs, gs);
+    g_wall_cut = NULL;
+#else
+    (void)wall;
+    emit_world_span_record(es, fs, gs);
+#endif
+}
+
+#ifdef ROTH_STANDALONE
+/* The corners a wall gives to the floor or ceiling beside it, when it is cut. `height` picks the top (0) or the bottom (1)
+ * of the wall, or is 2 for the fixed height `src`. Backwards: right end first. Returns 0 if the wall is not cut. */
+static int emit_cut_corners(uint32_t wall, uint32_t fs_base, int height, int32_t src, int backwards, int walls_left,
+                            uint8_t **index, uint8_t **vertex, uint8_t *span)
+{
+    #define FS16(o) (*(volatile uint16_t *)(uintptr_t)(fs_base + (uint16_t)(wall + (o))))
+    const struct wall_cut *c = wall_cut_of(wall);
+    const int32_t middle_y = (int16_t)G16(VA_g_span_src_wrap_reoffset + 0x28);
+    volatile uint16_t *count = (volatile uint16_t *)(span + 0x34);
+    if (c == NULL)
+        return 0;
+    for (int i = 0; i < 4; i++) {                            /* corner, left end, right end, corner */
+        int k = backwards ? 3 - i : i, e = k >> 1;
+        if (e == 1 && !c->cut[1])
+            continue;                                        /* the next wall starts there */
+        if (*count >= 39 || (k != 1 && *count + walls_left + 1 > 38))
+            continue;                                        /* the list has room for 39; every wall left needs one */
+        int32_t depth = c->cut[e] ? c->depth[e] : *(volatile int32_t *)(uintptr_t)(fs_base + (uint16_t)(wall + 0xc)), y;
+        if (height == 2)
+            y = clamp_screen_3ffe(proj64(src, G32(VA_g_perspective_scale), depth, 0));
+        else
+            y = e ? c->right_y[height] : (int16_t)FS16(4 + 2 * height) - middle_y;
+        if (k == 0 || k == 3) {
+            if (!c->corner[e])
+                continue;
+            y = clamp_screen_3ffe((int32_t)((int64_t)y * depth / VIEW_NEAR));
+            depth = VIEW_NEAR;
+        }
+        *(volatile uint16_t *)(*vertex + 0xa) = (uint16_t)(depth >> 8);
+        emit_vertex_bbox((int16_t)FS16(2 * e), (int16_t)clamp_screen_3ffe(y + middle_y), *index, *vertex, span);
+        *vertex += 0x10;
+        *index += 2;
+        ++*count;
+    }
+    return 1;
+    #undef FS16
+}
+#endif
+
 /* emit_world_span_unclipped_indexed (0x2d5b0): build the span record at 0x84f18 from a backwards-walked array of
  * cl clipped-vertex records (stride 0x14 from fs:[ebx], starting at record cl-1), emitting 1 or 2 vertices each
  * via the native leaf emit_vertex_bbox (0x2d29a) + an extra [vtx+0xa] field, then render via bridged 0x366cb.
@@ -8401,7 +8610,12 @@ void emit_world_span_unclipped_indexed(uint32_t eax_in, uint32_t ecx_in, uint32_
     do {
         uint16_t ax = FS16(ebx);
         if (ax != 0x8000) {                                         /* 0x8000 = skip-sentinel */
-            if (FS32(ebx + 0x20) < 0x1000) {                        /* two-vertex record */
+#ifdef ROTH_STANDALONE
+            if (emit_cut_corners(ebx, fs_base, 0, 0, 1, cl, &ebp, &edi, esi)) {
+                /* done */
+            } else
+#endif
+            if (FS32(ebx + 0x20) < VIEW_NEAR) {                        /* two-vertex record */
                 SP16(edi + 0xa) = FS16(ebx + 0x21);
                 emit_vertex_bbox((int16_t)FS16(ebx + 2), (int16_t)FS16(ebx + 0x18), ebp, edi, esi);
                 edi += 0x10; ebp += 2; SP16(esi + 0x34) = (uint16_t)(SP16(esi + 0x34) + 1);
@@ -8462,7 +8676,12 @@ void emit_world_span_unclipped(uint32_t eax_in, uint32_t ecx_in, uint32_t ebx_in
     do {
         uint16_t ax = FS16(ebx);
         if (ax != 0x8000) {                                         /* 0x8000 = skip-sentinel */
-            if (FS32(ebx + 0x20) < 0x1000) {                        /* two-vertex record */
+#ifdef ROTH_STANDALONE
+            if (emit_cut_corners(ebx, fs_base, 1, 0, 0, cl, &ebp, &edi, esi)) {
+                /* done */
+            } else
+#endif
+            if (FS32(ebx + 0x20) < VIEW_NEAR) {                        /* two-vertex record */
                 SP16(edi + 0xa) = FS16(ebx + 0xd);
                 emit_vertex_bbox((int16_t)FS16(ebx), (int16_t)FS16(ebx + 6), ebp, edi, esi);
                 edi += 0x10; ebp += 2; SP16(esi + 0x34) = (uint16_t)(SP16(esi + 0x34) + 1);
@@ -8493,7 +8712,7 @@ void emit_world_span_unclipped(uint32_t eax_in, uint32_t ecx_in, uint32_t ebx_in
 void clip_project_emit(int32_t depth, int32_t src, int16_t x_in,
                        uint8_t *ebp, uint8_t *edi, uint8_t *esi)
 {
-    if (depth <= 0x1000) depth = 0x1000;
+    if (depth <= VIEW_NEAR) depth = VIEW_NEAR;
     int32_t y = clamp_screen_3ffe(proj64(src, G32(VA_g_perspective_scale), depth, G32(VA_g_span_src_wrap_reoffset + 0x28)));
     emit_vertex_bbox(x_in, (int16_t)y, ebp, edi, esi);
 }
@@ -8535,7 +8754,12 @@ void emit_world_span_clipped(uint32_t eax_in, uint32_t ecx_in, uint32_t ebx_in,
     do {
         uint16_t ax = FS16(ebx);
         if (ax != 0x8000) {                                         /* 0x8000 = skip-sentinel */
-            if (FS32(ebx + 0x20) < 0x1000) {                        /* two-vertex record */
+#ifdef ROTH_STANDALONE
+            if (emit_cut_corners(ebx, fs_base, 2, src, 0, cl, &ebp, &edi, esi)) {
+                /* done */
+            } else
+#endif
+            if (FS32(ebx + 0x20) < VIEW_NEAR) {                        /* two-vertex record */
                 SP16(edi + 0xa) = FS16(ebx + 0xd);
                 clip_project_emit(FS32(ebx + 0xc), src, (int16_t)FS16(ebx), ebp, edi, esi);
                 edi += 0x10; ebp += 2; SP16(esi + 0x34) = (uint16_t)(SP16(esi + 0x34) + 1);
@@ -8594,7 +8818,12 @@ void emit_world_span_clipped_indexed(uint32_t eax_in, uint32_t ecx_in, uint32_t 
     do {
         uint16_t ax = FS16(ebx);
         if (ax != 0x8000) {
-            if (FS32(ebx + 0x20) < 0x1000) {                        /* two-vertex record (swapped emit order) */
+#ifdef ROTH_STANDALONE
+            if (emit_cut_corners(ebx, fs_base, 2, src, 1, cl, &ebp, &edi, esi)) {
+                /* done */
+            } else
+#endif
+            if (FS32(ebx + 0x20) < VIEW_NEAR) {                        /* two-vertex record (swapped emit order) */
                 SP16(edi + 0xa) = FS16(ebx + 0x21);
                 clip_project_emit(FS32(ebx + 0x20), src, (int16_t)FS16(ebx + 2), ebp, edi, esi);
                 edi += 0x10; ebp += 2; SP16(esi + 0x34) = (uint16_t)(SP16(esi + 0x34) + 1);
@@ -8683,8 +8912,8 @@ int project_wall_face_span_extents_2c400(uint32_t esi_in, uint32_t ebx_in,
     int16_t num_dx = (int16_t)G16(VA_g_face_span_top + 0x6);
     G16(VA_g_face_span_bottom) = (uint16_t)ax;
     int16_t num_ax = (int16_t)(uint16_t)(0u - (uint16_t)((uint16_t)ax - center));
-    int32_t depthA = FS32(ebx_in + 0xc);  if (FS16(ebx_in + 0x12) & 4) depthA = 0x1000;
-    int32_t depthB = FS32(ebx_in + 0x20); if (FS16(ebx_in + 0x12) & 8) depthB = 0x1000;
+    int32_t depthA = FS32(ebx_in + 0xc);  if (FS16(ebx_in + 0x12) & 4) depthA = cut_depth(ebx_in, 0);
+    int32_t depthB = FS32(ebx_in + 0x20); if (FS16(ebx_in + 0x12) & 8) depthB = cut_depth(ebx_in, 1);
     G16(VA_g_map_geometry_selector + 0x1c) = fcs_proj_y(num_ax, depthA);            /* near-top */
     G16(VA_g_map_geometry_selector + 0x18) = fcs_proj_y(num_dx, depthA);            /* near-bottom */
     G16(VA_g_map_geometry_selector + 0x1e) = fcs_proj_y(num_ax, depthB);            /* far-top */
@@ -8723,8 +8952,12 @@ void build_world_face_edge_spans_2cc48(uint16_t colour_ax, uint32_t esi_in, uint
     uint16_t f12 = FS16(ebx_in + 0x12);
     if (f12 & 0xc) {
         G16(VA_g_world_span_record + 0x14) = 0x2000;
-        if (f12 & 4) depthA = 0x1000;                          /* depthB stays */
-        else         depthB = 0x1000;                          /* depthA stays */
+        if (f12 & 4) depthA = cut_depth(ebx_in, 0);            /* depthB stays */
+#ifdef ROTH_STANDALONE
+        if (g_view_cut_walls && (f12 & 8)) depthB = cut_depth(ebx_in, 1);
+        else
+#endif
+        if (!(f12 & 4)) depthB = cut_depth(ebx_in, 1);         /* depthA stays */
     }
     uint16_t center = (uint16_t)G16(VA_g_secondary_surface_count + 0x4);
 
@@ -8743,7 +8976,7 @@ void build_world_face_edge_spans_2cc48(uint16_t colour_ax, uint32_t esi_in, uint
             G16(VA_g_map_geometry_selector + 0x16) = fcs_proj_y(bx, depthB);
             G16(VA_g_span_fill_mode_word + 0xe) = (uint16_t)((uint16_t)bx - (uint16_t)clip_top);
             G8(VA_g_turn_view_scale_state + 0x2) = 1;
-            emit_world_span_record(es, fs, gs);
+            draw_wall_span(ebx_in, es, fs, gs);
             G8(VA_g_parallax_sky_active) = 0;
         }
     }
@@ -8764,7 +8997,7 @@ void build_world_face_edge_spans_2cc48(uint16_t colour_ax, uint32_t esi_in, uint
             G16(VA_g_map_geometry_selector + 0x12) = fcs_proj_y(bbx, depthB);
             G16(VA_g_span_fill_mode_word + 0xe) = (uint16_t)(0u - (uint16_t)((uint16_t)bbx - (uint16_t)clip_bot));
             G8(VA_g_turn_view_scale_state + 0x2) = 2;
-            emit_world_span_record(es, fs, gs);
+            draw_wall_span(ebx_in, es, fs, gs);
         }
     }
     #undef ES16
@@ -8810,7 +9043,7 @@ void finalize_world_span_overlay_2d040(uint32_t esi_in, uint32_t ebx_in,
     uint32_t saved_852bc = (uint32_t)G32(VA_g_face_span_top + 0x2);
     G32(VA_g_face_span_top + 0x2) = (uint32_t)G32(VA_g_face_span_bottom);
     ES8(esi_in + 0xa) = (uint8_t)(ES8(esi_in + 0xa) | 0x40);
-    emit_world_span_record(es, fs, gs);
+    draw_wall_span(ebx_in, es, fs, gs);
     G32(VA_g_face_span_top + 0x2) = (int32_t)saved_852bc;
     #undef ES16
     #undef ES8
@@ -8906,6 +9139,13 @@ void draw_world_face_projected_spans(uint32_t eax_in, uint32_t ebx_in, uint32_t 
     G16(VA_g_map_geometry_selector + 0x12) = FS16(ebx_in + 0x18);
     G16(VA_g_span_src_wrap_reoffset + 0xa) = G16(VA_g_world_span_top);
     G16(VA_g_map_geometry_selector + 0x16) = FS16(ebx_in + 0x1a);
+#ifdef ROTH_STANDALONE
+    { const struct wall_cut *c = wall_cut_of(ebx_in);
+      if (c != NULL && c->cut[1]) {
+          G16(VA_g_map_geometry_selector + 0x12) = (uint16_t)(G16(VA_g_span_src_wrap_reoffset + 0x28) + c->right_y[0]);
+          G16(VA_g_map_geometry_selector + 0x16) = (uint16_t)(G16(VA_g_span_src_wrap_reoffset + 0x28) + c->right_y[1]);
+      } }
+#endif
 
     uint16_t di      = ES16(esi_in + 4);
     uint16_t face_id = ES16(di + 2);
@@ -8934,7 +9174,7 @@ void draw_world_face_projected_spans(uint32_t eax_in, uint32_t ebx_in, uint32_t 
         uint32_t saved_852bc = (uint32_t)G32(VA_g_face_span_top + 0x2);             /* push [0x852bc] */
         G32(VA_g_face_span_top + 0x2) = (uint32_t)G32(VA_g_face_span_bottom);
         ES8(esi_in + 0xa) = (uint8_t)(ES8(esi_in + 0xa) | 0x40);
-        emit_world_span_record(es, fs, gs);                 /* 0x2d130 (-> bridged 0x366cb) */
+        draw_wall_span(ebx_in, es, fs, gs);                 /* 0x2d130 (-> bridged 0x366cb) */
         G32(VA_g_face_span_top + 0x2) = saved_852bc;                                /* pop [0x852bc] */
     } else {                                                       /* single face emit */
         ES8(esi_in + 0xa) = (uint8_t)(ES8(esi_in + 0xa) | 0x40);
@@ -8944,7 +9184,7 @@ void draw_world_face_projected_spans(uint32_t eax_in, uint32_t ebx_in, uint32_t 
         G16(VA_g_world_span_record + 0x14) = 0;
         if (FS16(ebx_in + 0x12) & 0xc)
             G16(VA_g_world_span_record + 0x14) = 0x2000;
-        emit_world_span_record(es, fs, gs);                 /* 0x2d130 (-> bridged 0x366cb) */
+        draw_wall_span(ebx_in, es, fs, gs);                 /* 0x2d130 (-> bridged 0x366cb) */
     }
     #undef FS16
     #undef FS32
@@ -12152,6 +12392,13 @@ uint32_t project_point_to_screen_column(int16_t dx, int16_t bx, uint32_t eax_in)
  * The 0x854a4 aspect const, view_w/h (0x85cd8/0x85cdc), dims (0x90bf2/4/6) are inputs. */
 #ifdef ROTH_STANDALONE
 uint32_t g_view_focal_w;    /* when set, the scale comes from this width and the rest is extra view at the sides */
+int32_t  g_view_near = 0x1000;
+/* The walk through the map keeps a list of walls and a list of visits in one block of 64 KB, half for each. A wide
+ * view of a large place can fill the half for walls, and what does not fit is not drawn. The visits seldom fill
+ * theirs. With this set the walls grow from the start, the visits from the end, and the two may meet anywhere. */
+int      g_view_shared_lists;
+int      g_view_cut_walls;
+uint32_t g_view_sky_step;
 #endif
 void setup_render_projection_scale(void)
 {

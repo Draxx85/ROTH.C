@@ -238,7 +238,7 @@ void render_reflection_subviews(void)
             uint32_t edi1 = (uint16_t)FS16(ebx);            /* di = fs:[bx] */
             int32_t esi_res;
             int32_t depth1 = GS32(edi1 + 4);
-            if (depth1 < 0x1000) {
+            if (depth1 < VIEW_NEAR) {
                 esi_res = (int32_t)(uint16_t)G16(VA_g_sector_cull_coord + 0x12);  /* sub esi,esi; mov si,[0x8530c] */
             } else {
                 int64_t prod = (int64_t)(int32_t)GS32(edi1) * (int32_t)G32(VA_g_view_params_block + 0xc); /* imul dword[0x8527c] */
@@ -252,7 +252,7 @@ void render_reflection_subviews(void)
             uint32_t edi2 = (uint16_t)FS16(ebx + 2);        /* di = fs:[bx+2] */
             int32_t eax_res;
             int32_t depth2 = GS32(edi2 + 4);
-            if (depth2 < 0x1000) {
+            if (depth2 < VIEW_NEAR) {
                 eax_res = (int32_t)(uint16_t)G16(VA_g_sector_cull_coord + 0xe);  /* sub eax,eax; mov ax,[0x85308] */
             } else {
                 int64_t prod = (int64_t)(int32_t)GS32(edi2) * (int32_t)G32(VA_g_view_params_block + 0xc);
@@ -392,6 +392,53 @@ uint32_t g_view_span_records[VIEW_SPAN_RECORDS * 6];
 uint8_t  g_view_column_angles[VIEW_MAX_W + 8];
 uint8_t  g_view_column_angles_copy[VIEW_MAX_W];
 
+/* Mirrors. The walls found to be mirrors are listed (VA_g_reflection_view_count and 8 bytes each), and the next pass
+ * draws what they show before anything else. The game's list has only those its own view found, so the large view
+ * keeps a list of its own: a mirror at its sides would stay empty otherwise. */
+enum { MIRRORS = 0x10 };
+struct mirrors { uint32_t count; struct { uint32_t key; uint16_t sector, wall; } wall[MIRRORS]; };
+static struct mirrors s_mirrors;                              /* those the last large view found */
+
+void view_mirrors_forget(void)
+{
+    s_mirrors.count = 0;
+}
+
+/* adds what is missing in *to; returns how many that were */
+static int mirrors_add(struct mirrors *to, const struct mirrors *from)
+{
+    int added = 0;
+    for (uint32_t i = 0; i < from->count && to->count < MIRRORS; i++) {
+        uint32_t k = 0;
+        while (k < to->count && to->wall[k].wall != from->wall[i].wall)
+            k++;
+        if (k == to->count) {
+            to->wall[to->count++] = from->wall[i];
+            added++;
+        }
+    }
+    return added;
+}
+
+/* draw the large view, a second time when it finds a mirror that was not filled */
+static void render_world_with_mirrors(int walk_mode)
+{
+    struct mirrors *list = (struct mirrors *)GADDR(VA_g_reflection_view_count), game = *list, filled = game, found;
+    mirrors_add(&filled, &s_mirrors);
+    for (int again = 0; again < 2; again++) {
+        *list = filled;
+        G8(VA_g_render_sector_walk_mode + 0x1) = (uint8_t)walk_mode;
+        G16(VA_g_floor_tex_caps + 0x42) = 0;
+        setup_surface_render_constants();
+        render_world_passes();
+        found = *list;
+        if (mirrors_add(&filled, &found) == 0)
+            break;
+    }
+    s_mirrors = found;
+    *list = game;                                             /* the game goes on with its own */
+}
+
 static void configure_view(void)
 {
     uint16_t light_tick = (uint16_t)G16(VA_g_frame_tick_counter + 0x4);   /* configure_render_viewport restarts the light flicker */
@@ -426,6 +473,7 @@ void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h, uint32_t core_
         saved[i] = G32(k_view[i]);
     uint8_t scale_flags = G8(VA_g_view_scale_flags), doubling = G8(VA_g_hires_line_doubling_flag);
     uint32_t record = (uint32_t)G32(VA_g_current_proc_tag + 0x128);
+    uint32_t sky_rows = (uint32_t)(uint16_t)G16(VA_g_render_height) << (G8(VA_g_render_double_scanline_flag) != 0 ? 15 : 16);
     int halves = G16(VA_g_subpass_patch_gate) != 0;            /* the 400-line modes draw two halves, which rounds the light on walls */
     uint16_t light_x = (uint16_t)G16(VA_g_init_stage_error_strings + 0x124), light_y = (uint16_t)G16(VA_g_init_stage_error_strings + 0x126);
     uint16_t old_center_x = (uint16_t)G16(VA_g_view_center_x), old_center_y = (uint16_t)G16(VA_g_view_center_y);
@@ -445,6 +493,9 @@ void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h, uint32_t core_
     G32(VA_g_screen_height + 4) = (int32_t)((uint64_t)(uint32_t)G32(VA_g_screen_height + 4) * h * old_w / ((uint64_t)core_w * old_h));   /* pixel shape */
     if (core_w != w) {
         g_view_focal_w = (uint32_t)G32(VA_g_view_w);
+        /* A limit of 16 units is enough to draw the walls beside the player up to the edge of a 4:3 view, a wide one
+         * needs less. Walls are cut where they leave the view (cut_wall), so it can be small. */
+        g_view_near = 0x600;
         G32(VA_g_view_w) = (int32_t)w;
     }
     G32(VA_g_framebuffer_ptr) = (int32_t)(uintptr_t)dst;
@@ -466,13 +517,17 @@ void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h, uint32_t core_
     volatile uint16_t *center_y = (volatile uint16_t *)(uintptr_t)(record + 0x16);   /* set by the player tick */
     uint16_t saved_center_y = *center_y;
     *center_y = (uint16_t)G16(VA_g_view_center_y);
-    G8(VA_g_render_sector_walk_mode + 0x1) = halves ? 0 : 1;
     commit_view_record(record);
-    G16(VA_g_floor_tex_caps + 0x42) = 0;
-    setup_surface_render_constants();
-    render_world_passes();
+    g_view_sky_step = sky_rows / (uint16_t)G16(VA_g_render_height);
+    g_view_shared_lists = 1;
+    g_view_cut_walls = w != old_w || (h != old_h && !(doubling != 0 && h == 2 * old_h)); /* at its own size the game's picture stays as it is */
+    render_world_with_mirrors(halves ? 0 : 1);
+    g_view_shared_lists = 0;
+    g_view_cut_walls = 0;
+    g_view_sky_step = 0;
     *center_y = saved_center_y;
     g_view_focal_w = 0;
+    g_view_near = 0x1000;
 
     for (uint32_t i = 0; i < sizeof k_view / sizeof k_view[0]; i++)
         G32(k_view[i]) = saved[i];
