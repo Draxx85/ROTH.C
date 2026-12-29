@@ -32,6 +32,17 @@ int hires_picture(void);
  * has nothing left of the world (a movie, a full-screen picture). */
 int hires_ui_mask(const struct hires_frame *f, const uint8_t *pixels, uint8_t *ui);
 
+/* The mouse pointer where it reaches beyond the left or right edge of the frame; inside, it is part of the frame. */
+struct hires_pointer {
+    int w, h;                        /* w = 0: there is none */
+    int x, y, line_h;                /* top left, in pixels of the frame; lines of the frame per line of the pointer */
+    uint8_t pixels[32 * 32];         /* w * h palette indexes, 0 is clear */
+};
+extern struct hires_pointer g_hires_pointer;   /* changes with the published picture */
+/* Window thread. Room for the pointer at each side of the frame, 65536 = the width of the frame. */
+void hires_pointer_side(int side);
+int32_t host_pointer_side(void);     /* the same in pixels of the frame, for the game thread */
+
 /* Game thread. Everything that changes the published picture goes between begin and end. */
 void hires_publish_begin(void);
 void hires_publish_end(void);

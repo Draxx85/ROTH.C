@@ -229,6 +229,31 @@ void sdl_view_world_size(SDL_Renderer *ren, int aspect_w, int aspect_h, int *w, 
     }
 }
 
+int sdl_view_side(SDL_Renderer *ren, int aspect_w, int aspect_h)
+{
+    int out_w, out_h;
+    if (g_view.shape != VIEW_SHAPE_WIDE || !SDL_GetCurrentRenderOutputSize(ren, &out_w, &out_h))
+        return 0;
+    SDL_FRect r = sdl_view_rect(out_w, out_h, aspect_w, aspect_h);
+    return r.w < 1 ? 0 : (int)(r.x * 65536 / r.w);
+}
+
+static SDL_Texture *s_pointer;
+static SDL_FRect s_pointer_at;                   /* w = 0: not shown */
+
+void sdl_view_pointer(SDL_Renderer *ren, const uint32_t *argb, int w, int h, SDL_FRect at)
+{
+    s_pointer_at.w = 0;
+    if (!argb)
+        return;
+    if (!s_pointer || s_pointer->w != w || s_pointer->h != h) {
+        SDL_DestroyTexture(s_pointer);
+        s_pointer = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+    }
+    if (s_pointer && SDL_UpdateTexture(s_pointer, NULL, argb, w * 4))
+        s_pointer_at = at;
+}
+
 void sdl_view_draw(SDL_Renderer *ren, SDL_Texture *world, int world_core, SDL_Texture *tex, int aspect_w, int aspect_h)
 {
     int out_w, out_h;
@@ -248,6 +273,16 @@ void sdl_view_draw(SDL_Renderer *ren, SDL_Texture *world, int world_core, SDL_Te
     }
     SDL_SetTextureScaleMode(tex, scale_mode());
     SDL_RenderTexture(ren, tex, NULL, &dst);
+    if (s_pointer_at.w > 0) {
+        SDL_FRect at = { dst.x + s_pointer_at.x * dst.w, dst.y + s_pointer_at.y * dst.h,
+                         s_pointer_at.w * dst.w, s_pointer_at.h * dst.h };
+        SDL_SetTextureBlendMode(s_pointer, SDL_BLENDMODE_BLEND);
+        /* SDL 3.4 without a graphics driver can crash when it smooths a small picture */
+        const char *driver = SDL_GetRendererName(ren);
+        int software = driver && strcmp(driver, SDL_SOFTWARE_RENDERER) == 0;
+        SDL_SetTextureScaleMode(s_pointer, software ? SDL_SCALEMODE_NEAREST : scale_mode());
+        SDL_RenderTexture(ren, s_pointer, NULL, &at);
+    }
 
     if (s_note && SDL_GetTicks() < s_note_until) {
         float zoom = SDL_max(1.0f, SDL_floorf(out_h / 360.0f));

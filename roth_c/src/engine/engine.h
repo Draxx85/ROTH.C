@@ -1595,6 +1595,7 @@ void mark_overlay_dirty_rects(void);                                            
 void remap_builtin_palette_image(void);                                               /* 0x10d67 (remap glyph + blit_remapped_cursor_glyph) */
 /* C / D — mode set / resolution + framebuffer surfaces, IN-GAME live-swap (DPMI/VESA/DOS bridges). */
 void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h, uint32_t core_w);   /* standalone only: the last world view again, any size */
+void render_world_view_pick(uint8_t *dst, uint32_t w, uint32_t h, uint32_t core_w, uint32_t x, uint32_t y);   /* render_world_scene for a place in that picture; dst stays as it is */
 void build_scanline_dest_offset_table(void);                                          /* 0x2fb49 (ORACLE; table + SMC patch) */
 void set_resolution_index_and_cycle_display(uint32_t idx);                            /* 0x147e6 */
 void set_resolution_index_and_cycle(uint32_t idx);                                    /* 0x147f4 */

@@ -852,8 +852,12 @@ void poll_mouse_motion(void)
     }
     ecx = (ecx << 5) + G32(VA_g_cursor_prev_y + 0x802c) + G32(VA_g_cursor_prev_y + 0x8024);   /* 0x11811 (software cursor) */
     edx = (edx << 5) + G32(VA_g_cursor_prev_y + 0x8030) + G32(VA_g_cursor_prev_y + 0x8028);
-    if (ecx >= G32(VA_g_cursor_prev_y + 0x801c)) ecx = G32(VA_g_cursor_prev_y + 0x801c);      /* cmp; jl keep */
-    if (ecx < 0) ecx = 0;                             /* or; jge keep */
+    int32_t side = 0;
+#ifdef ROTH_STANDALONE
+    side = host_pointer_side() * (int16_t)G16(VA_g_pixel_extent_scale);  /* a wide window: on beside the frame */
+#endif
+    if (ecx >= G32(VA_g_cursor_prev_y + 0x801c) + side) ecx = G32(VA_g_cursor_prev_y + 0x801c) + side;      /* cmp; jl keep */
+    if (ecx < -side) ecx = -side;                     /* or; jge keep */
     if (edx >= G32(VA_g_cursor_prev_y + 0x8020)) edx = G32(VA_g_cursor_prev_y + 0x8020);
     if (edx < 0) edx = 0;
     ecx -= G32(VA_g_cursor_prev_y + 0x8024);

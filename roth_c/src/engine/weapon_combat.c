@@ -15,6 +15,7 @@
  */
 #include <stdint.h>
 #include <string.h>
+#include <math.h>
 #include "common.h"
 #include "difficulty.h"
 
@@ -634,6 +635,9 @@ uint32_t spawn_projectile_from_aim(uint32_t eax, uint32_t edx, uint32_t ebx)
         uint16_t aq = (q < 0) ? (uint16_t)(-(int16_t)(uint16_t)q) : (uint16_t)q;     /* jns ; neg ax */
         uint32_t t = aq;
         if (aq <= 0x39) t = g_spawn_aim_table[aq];           /* cmp 0x39 ; ja ; mov dl,table[edx] */
+#ifdef ROTH_STANDALONE
+        else t = (uint32_t)(atan(aq / 64.0) * (256 / 3.14159265358979) + 0.5);   /* beside the frame: 512 to a full turn, like the table */
+#endif
         off38 = (q < 0) ? -(int32_t)t : (int32_t)t;          /* jns ; neg edx */
     } else {
         off38 = 0;

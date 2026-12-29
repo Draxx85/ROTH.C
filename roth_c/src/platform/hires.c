@@ -1,6 +1,7 @@
 /* hires.c - see hires.h. The game thread fills the frames, the window thread shows them. */
 #ifdef ROTH_STANDALONE
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include "common.h"
@@ -107,6 +108,36 @@ void host_world_view_drawn(void)
     render_world_view_into(f->pixels, (uint32_t)w, (uint32_t)h, (uint32_t)core);
     host_tick_release();
     s_drawn = i;
+}
+
+static int s_side;
+struct hires_pointer g_hires_pointer;
+
+void hires_pointer_side(int side)
+{
+    STORE(s_side, side);
+}
+
+int32_t host_pointer_side(void)
+{
+    return (int32_t)((int64_t)G32(VA_g_screen_pitch) * LOAD(s_side) >> 16);
+}
+
+/* What is under the pointer beside the game's frame: looked up in the large world as it was drawn last. */
+void host_world_view_pick(int32_t x, int32_t y)
+{
+    if (s_drawn < 0)
+        return;
+    const struct hires_frame *f = &s_frame[s_drawn];
+    int lines = G32(VA_g_screen_pitch + 4);
+    if (f->w == f->core_w || f->sw != G32(VA_g_screen_pitch) || lines <= 0 || y < 0 || y >= lines)
+        return;
+    int at_x = (f->w - f->core_w) / 2 + (int)floor((double)x * f->core_w / f->sw), at_y = y * f->h / lines;
+    if (at_x < 0 || at_x >= f->w)
+        return;
+    host_tick_hold();
+    render_world_view_pick(f->pixels, (uint32_t)f->w, (uint32_t)f->h, (uint32_t)f->core_w, (uint32_t)at_x, (uint32_t)at_y);
+    host_tick_release();
 }
 
 /* the inventory turns the view grey and stops drawing the world: do the same to the large one */

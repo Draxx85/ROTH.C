@@ -1211,15 +1211,39 @@ static int video_is_vga13h(void)
  * value 0 = transparent; it draws at top-left (0x76880,0x76884) and is hidden
  * during mouselook. Line-doubled modes (320x400) draw the cursor at 2x height.
  * Env ROTH_NO_CURSOR disables this. */
-static void composite_cursor(uint8_t *fb, uint16_t pitch, uint16_t ph)
+static int cursor_visible(void)
 {
     static int off = -1;
     if (off < 0) off = getenv("ROTH_NO_CURSOR") ? 1 : 0;
-    if (off) return;
-    if (GV8(VA_g_mouse_relative_mode)) return;                  /* g_mouse_relative_mode (mouselook) */
+    if (off) return 0;
+    if (GV8(VA_g_mouse_relative_mode)) return 0;                /* g_mouse_relative_mode (mouselook) */
     uint8_t cw = GV8(VA_g_cursor_sprite), ch = GV8(VA_g_cursor_sprite + 0x1);
-    if (cw == 0 || ch == 0 || cw > 32 || ch > 32)
+    return cw != 0 && ch != 0 && cw <= 32 && ch <= 32;
+}
+
+#ifdef ROTH_STANDALONE
+/* The part of the cursor beside the frame: the window draws it (see hires.h). */
+static void publish_cursor_beside_frame(int shown)
+{
+    struct hires_pointer *p = &g_hires_pointer;
+    int32_t x = (int32_t)GV32(VA_g_saveunder_sprite_color_ptr + 0x8);
+    int w = GV8(VA_g_cursor_sprite), h = GV8(VA_g_cursor_sprite + 0x1);
+    p->w = 0;
+    if (!shown || host_pointer_side() == 0 || !cursor_visible() || (x >= 0 && x + w <= (int32_t)GV32(VA_g_screen_pitch)))
         return;
+    p->line_h = GV8(VA_g_hires_line_doubling_flag) ? 2 : 1;
+    p->x = x;
+    p->y = (int32_t)GV32(VA_g_saveunder_sprite_color_ptr + 0xc) * p->line_h;
+    p->h = h;
+    memcpy(p->pixels, (const void *)(uintptr_t)(VA_g_cursor_sprite + 2 + OBJ_DELTA), (size_t)w * h);
+    p->w = w;
+}
+#endif
+
+static void composite_cursor(uint8_t *fb, uint16_t pitch, uint16_t ph)
+{
+    if (!cursor_visible()) return;
+    uint8_t cw = GV8(VA_g_cursor_sprite), ch = GV8(VA_g_cursor_sprite + 0x1);
     int32_t cx = (int32_t)GV32(VA_g_saveunder_sprite_color_ptr + 0x8);       /* cursor top-left x (logical) */
     int32_t cy = (int32_t)GV32(VA_g_saveunder_sprite_color_ptr + 0xc);       /* cursor top-left y (logical) */
     int ys = GV8(VA_g_hires_line_doubling_flag) ? 2 : 1;             /* g_hires_line_doubling_flag */
@@ -1691,9 +1715,13 @@ static void shm_tick(void)
     uint8_t *pubtgt = g_shm->pixels;
 #ifdef ROTH_STANDALONE
     int ig_staging = 0;
+    publish_cursor_beside_frame(1);
 #endif
     if (video_publish_gdv()) {
         /* cutscene frame published above */
+#ifdef ROTH_STANDALONE
+        publish_cursor_beside_frame(0);
+#endif
     } else if (video_is_vga13h()) {
 #ifdef ROTH_STANDALONE
         pubtgt = g_pub_stage; ig_staging = 1;   /* stage -> single-pass publish (overlay tear fix) */

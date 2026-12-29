@@ -523,6 +523,9 @@ void run_gameplay_frame(void)
     r.ebx = 0x240; r.esi = 0; r.edx = 0;           /* mov ebx,0x240; xor esi; xor edx */
     if (G32(VA_g_mouse_x) >= 0x20) goto L16965;         /* cmp[0x707b3],0x20; jge (signed) */
     if (G32(VA_g_mouse_y) >= 0x20) goto L16965;
+#ifdef ROTH_STANDALONE
+    if (G32(VA_g_mouse_x) < 0) goto L16965;             /* beside the frame, not over its corner */
+#endif
     r.eax = (uint32_t)G32(VA_g_frame_time_scale);
     G32(VA_g_corner_icon_saveunder + 0x4) += (int32_t)r.eax;                /* add[0x7fdc0],eax */
     if (G32(VA_g_corner_icon_saveunder + 0x4) > 0x19) G32(VA_g_corner_icon_saveunder + 0x4) = 0x19;  /* jle skip; clamp */

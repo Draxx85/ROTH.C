@@ -150,6 +150,7 @@ static SDL_Texture *read_frame(SDL_Renderer *ren, uint32_t *rgb, int w, int h, i
     static SDL_Texture *world;
     static int world_w, world_h;
     const struct hires_frame *f = NULL;
+    struct hires_pointer pointer = { 0 };
     int n = w * h, picture;
     for (int tries = 0; tries < 100; tries++) {    /* a write takes a fraction of a millisecond */
         picture = hires_picture();
@@ -162,11 +163,18 @@ static SDL_Texture *read_frame(SDL_Renderer *ren, uint32_t *rgb, int w, int h, i
                       (uint32_t)(uint8_t)(g_shm->palette[i * 3 + 1] << 2) << 8 |
                       (uint8_t)(g_shm->palette[i * 3 + 2] << 2);
         memcpy(pixels, g_shm->pixels, (size_t)n);
+        pointer = g_hires_pointer;
         f = hires_acquire();
         if (hires_picture() == picture)
             break;
         f = NULL;
+        pointer.w = 0;
     }
+    uint32_t shape[32 * 32];
+    for (int i = 0; i < pointer.w * pointer.h; i++)
+        shape[i] = pointer.pixels[i] ? argb[pointer.pixels[i]] : 0;
+    SDL_FRect at = { (float)pointer.x / w, (float)pointer.y / h, (float)pointer.w / w, (float)pointer.h * pointer.line_h / h };
+    sdl_view_pointer(ren, pointer.w > 0 ? shape : NULL, pointer.w, pointer.h, at);
 
     if (f && (f->sw != w || f->sh != h || !hires_ui_mask(f, pixels, ui)))
         f = NULL;
@@ -366,6 +374,7 @@ int sdl_present_run(int scale)
         int world_w, world_core, world_h;
         sdl_view_world_size(ren, aw, ah, &world_w, &world_core, &world_h);
         hires_request(&world_w, &world_core, &world_h);
+        hires_pointer_side(sdl_view_side(ren, aw, ah));
         SDL_Texture *world = read_frame(ren, rgb, w, h, &world_core);
         SDL_UpdateTexture(tex, NULL, rgb, w * 4);
         sdl_view_draw(ren, world, world_core, tex, aw, ah);

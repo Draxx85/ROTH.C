@@ -33,6 +33,13 @@ SDL_FRect sdl_view_rect(int out_w, int out_h, int aspect_w, int aspect_h);
  * more when the world goes on at its sides. All 0 when the world is to stay as the game draws it. */
 void sdl_view_world_size(SDL_Renderer *ren, int aspect_w, int aspect_h, int *w, int *core_w, int *h);
 
+/* The room beside the frame at each side that belongs to the picture, 65536 = the width of the frame. */
+int sdl_view_side(SDL_Renderer *ren, int aspect_w, int aspect_h);
+
+/* The mouse pointer for the next sdl_view_draw, which puts it over everything: w x h pixels, shown at `at`, where the
+ * frame goes from 0 to 1 in both directions. argb = NULL: none. */
+void sdl_view_pointer(SDL_Renderer *ren, const uint32_t *argb, int w, int h, SDL_FRect at);
+
 /* Clear, draw the large world (if any), the frame over it and, for a moment after a change, the name of
  * the new setting. With a world, the frame is transparent wherever it shows no UI and lies
  * over the middle world_core columns of it. */

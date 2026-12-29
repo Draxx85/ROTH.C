@@ -429,6 +429,17 @@ void update_player_movement(void)
 /* sincos/bob table at 0x72080 (signed word entries; index masked to &0x1ff) */
 #define SINCOS16(i) ((int32_t)(int16_t)G16(VA_g_sincos_table + (uint32_t)(i) * 2))
 
+/* The weapon in hand follows the mouse. The mouse can go on beside the frame in a wide window, the weapon stays in it. */
+static uint32_t weapon_mouse_x(void)
+{
+    int32_t x = G32(VA_g_mouse_x);
+#ifdef ROTH_STANDALONE
+    if (x >= G32(VA_g_screen_pitch)) x = G32(VA_g_screen_pitch) - 1;
+    if (x < 0) x = 0;
+#endif
+    return (uint32_t)x;
+}
+
 /* update_player_tick (0x1729c, the per-frame player hub) — runs movement + viewport blit, decays the
  * action timer, drives the weapon fire/cooldown/reload state machine (DAT_7fddc anim-state 1/2/3 +
  * DAT_7fdd0 fire-lock + DAT_7fdd8/7fdfc rate; gated on g_player_health>0), fires queued shots, uses/
@@ -494,7 +505,7 @@ void update_player_tick(void)
     G16(VA_g_weapon_fire_lock + 0x8) = (uint16_t)((uint16_t)G16(VA_g_pending_weapon_def + 0x8) + (uint16_t)G16(VA_g_frame_time_scale));
     G32(VA_g_pending_fire_aim + 0xc) = 0;
     if (G32(VA_g_dev_mode_flag + 0x8) != 0) {                          /* mouse-aim horizontal lead */
-        uint32_t e = halve_eax_if_90bd4((uint32_t)G32(VA_g_mouse_x));
+        uint32_t e = halve_eax_if_90bd4(weapon_mouse_x());
         int32_t t = ((int32_t)e - (int32_t)G32(VA_g_view_x)) * 0x140;
         int32_t bx = (int16_t)G16(VA_g_render_width);
         G32(VA_g_pending_fire_aim + 0xc) = t / bx - 0xa0;                 /* cdq; idiv (signed) */
@@ -596,7 +607,7 @@ LAB_1709b:                                            /* 0x1709b — viewmodel /
             if (G32(VA_g_pending_fire_aim + 0x10) != 0) {
                 hx = G32(VA_g_pending_fire_aim + 0xc);
             } else if (G32(VA_g_dev_mode_flag + 0x8) != 0) {
-                uint32_t e = halve_eax_if_90bd4((uint32_t)G32(VA_g_mouse_x));
+                uint32_t e = halve_eax_if_90bd4(weapon_mouse_x());
                 int32_t t = ((int32_t)e - (int32_t)G32(VA_g_view_x)) * 0x140;
                 int32_t cx = (int16_t)G16(VA_g_render_width);
                 hx = t / cx - 0xa0;

@@ -9884,6 +9884,9 @@ uint32_t render_world_scene(uint32_t eax, uint32_t edx, uint32_t ebx_dead,
         if (d < 0) d = -d;                                  /* jns/neg */
         d <<= 7;                                            /* 0x28d40: shl eax,7 */
         int32_t den = G32(VA_g_view_w);
+#ifdef ROTH_STANDALONE
+        if (g_view_focal_w != 0) den = (int32_t)g_view_focal_w;
+#endif
         int32_t q = den ? (d / den) : 0;                    /* 0x28d45: idiv [0x85cd8] (edx=0) */
         G32(VA_g_subpass_persp_step) += q;                                  /* 0x28d4b */
         uint8_t *esb = (uint8_t *)(uintptr_t)g_os_sel_base((uint16_t)G16(VA_g_surface_record_selector));  /* es=[0x852c8] */

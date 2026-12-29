@@ -41,6 +41,10 @@ uint32_t render_world_view(uint16_t es, uint16_t fs, uint16_t gs)
     uint32_t eax = (uint32_t)(G32(VA_g_mouse_x) - G32(VA_g_view_x));   /* 0x10c90/0x10c95 */
     uint32_t edx = (uint32_t)(G32(VA_g_mouse_y) - G32(VA_g_view_y));   /* 0x10c9b/0x10ca1 */
     (void)render_world_scene(eax, edx, 0, es, fs, gs); /* call 0x28a79 */
+#ifdef ROTH_STANDALONE
+    if (G32(VA_g_mouse_x) < 0 || G32(VA_g_mouse_x) >= G32(VA_g_screen_pitch))      /* nothing found there: it is beside the view */
+        host_world_view_pick(G32(VA_g_mouse_x), G32(VA_g_mouse_y));
+#endif
     return (uint32_t)GADDR(VA_g_world_render_subpass_kind);                          /* mov eax,0x90a48 (relocated) */
 }
 
@@ -454,14 +458,16 @@ static void configure_view(void)
  * the view at the same scale; that needs a game view as wide as the screen. Otherwise core_w is w. The player's
  * light stays as it is: it fades to black at the edges of the middle, and only the light of the room is left beside it.
  * No time passes: animations, doors and sounds stay as they are. The game's own view is set up again
- * afterwards. */
-void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h, uint32_t core_w)
+ * afterwards.
+ * With pick, nothing is drawn: render_world_scene looks up what is at pick[0], pick[1] of that picture. */
+static void large_view(uint8_t *dst, uint32_t w, uint32_t h, uint32_t core_w, const uint32_t *pick)
 {
     static const uint32_t k_view[] = {
         VA_g_screen_pitch, VA_g_screen_pitch + 4, VA_g_screen_height, VA_g_screen_height + 4,
         VA_g_framebuffer_ptr, VA_g_view_x, VA_g_view_y, VA_g_view_w, VA_g_view_h, VA_g_video_linear_flag,
-        VA_g_map_das_fat_buffer + 0xc                         /* the last object drawn: the mouse code can still see it */
+        VA_g_map_das_fat_buffer + 0xc                         /* the last object drawn: the mouse code can still see it. Must be last */
     };
+    uint32_t restored = sizeof k_view / sizeof k_view[0] - (pick != NULL);
     int32_t saved[sizeof k_view / sizeof k_view[0]];
     if (G16(VA_g_init_stage_error_strings + 0x118) == 0 || G16(VA_g_init_stage_error_strings + 0x11a) == 0)
         return;                                                /* no view set up yet */
@@ -503,7 +509,7 @@ void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h, uint32_t core_
     G8(VA_g_view_scale_flags) = 0;
     G8(VA_g_hires_line_doubling_flag) = 0;
     configure_view();
-    if (halves) {
+    if (halves && pick == NULL) {
         G16(VA_g_render_viewport_height) = (uint16_t)(G16(VA_g_render_height) >> 1);
         G16(VA_g_subpass_patch_gate) = 1;
         setup_render_projection_scale();
@@ -521,7 +527,13 @@ void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h, uint32_t core_
     g_view_sky_step = sky_rows / (uint16_t)G16(VA_g_render_height);
     g_view_shared_lists = 1;
     g_view_cut_walls = w != old_w || (h != old_h && !(doubling != 0 && h == 2 * old_h)); /* at its own size the game's picture stays as it is */
-    render_world_with_mirrors(halves ? 0 : 1);
+    if (pick != NULL) {
+        G16(VA_g_floor_tex_caps + 0x42) = 0;
+        setup_surface_render_constants();
+        (void)render_world_scene(pick[0], pick[1], 0, 0, 0, 0);
+    } else {
+        render_world_with_mirrors(halves ? 0 : 1);
+    }
     g_view_shared_lists = 0;
     g_view_cut_walls = 0;
     g_view_sky_step = 0;
@@ -529,7 +541,7 @@ void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h, uint32_t core_
     g_view_focal_w = 0;
     g_view_near = 0x1000;
 
-    for (uint32_t i = 0; i < sizeof k_view / sizeof k_view[0]; i++)
+    for (uint32_t i = 0; i < restored; i++)
         G32(k_view[i]) = saved[i];
     G8(VA_g_view_scale_flags) = scale_flags;
     G8(VA_g_hires_line_doubling_flag) = doubling;
@@ -538,6 +550,17 @@ void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h, uint32_t core_
     G16(VA_g_init_stage_error_strings + 0x126) = light_y;
     commit_view_record(record);
     setup_surface_render_constants();
+}
+
+void render_world_view_into(uint8_t *dst, uint32_t w, uint32_t h, uint32_t core_w)
+{
+    large_view(dst, w, h, core_w, NULL);
+}
+
+void render_world_view_pick(uint8_t *dst, uint32_t w, uint32_t h, uint32_t core_w, uint32_t x, uint32_t y)
+{
+    const uint32_t pick[2] = { x, y };
+    large_view(dst, w, h, core_w, pick);
 }
 #endif
 
